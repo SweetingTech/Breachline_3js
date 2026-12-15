@@ -140,3 +140,39 @@ describe('upgrades and difficulty', () => {
     expect(Object.values(DIFFICULTIES).map((d) => d.name)).toEqual(['Easy', 'Medium', 'Hard']);
   });
 });
+
+describe('power: overcharge and brownout', () => {
+  it('surplus supply overcharges the core sector and speeds up fire', () => {
+    const w = new World({ seed: 8 });
+    w.economy.credits = 5000;
+    const s = w.build('sentinel', 22, 10)!;
+    expect(s.coreLinked).toBe(true);
+    // Core supplies 14; one Sentinel draws 2, far beyond 150%, so it runs at the cap.
+    expect(s.efficiency).toBeCloseTo(1.25);
+    expect(w.corePowerState()).toBe('overcharge');
+  });
+
+  it('a deficit browns the sector out, announces it, and a Reactor restores it', () => {
+    const w = new World({ seed: 8 });
+    w.economy.credits = 5000;
+    w.drainEvents();
+    // Fill tiles beside the core with Blackouts (5 power each) until the 14-supply core browns out.
+    const spots: [number, number][] = [];
+    for (let y = 0; y < w.grid.height; y++) for (let x = 0; x < w.grid.width; x++) spots.push([x, y]);
+    spots.sort((a, b) => Math.hypot(a[0] - w.core.x, a[1] - w.core.y) - Math.hypot(b[0] - w.core.x, b[1] - w.core.y));
+    const built = [];
+    for (const [x, y] of spots) {
+      if (w.corePowerState() === 'brownout') break;
+      const s = w.canBuild('blackout', x, y).ok ? w.build('blackout', x, y) : null;
+      if (s?.coreLinked) built.push(s);
+    }
+    const ev = w.drainEvents();
+    expect(ev.some((e) => e.t === 'power' && e.state === 'brownout')).toBe(true);
+    expect(w.corePowerState()).toBe('brownout');
+    expect(built[0]!.efficiency).toBeLessThan(1);
+    const reactorSpot = spots.find(([x, y]) => w.canBuild('reactor', x, y).ok)!;
+    expect(w.build('reactor', reactorSpot[0], reactorSpot[1])).not.toBeNull();
+    expect(w.corePowerState()).not.toBe('brownout');
+    expect(w.drainEvents().some((e) => e.t === 'power' && e.state !== 'brownout')).toBe(true);
+  });
+});

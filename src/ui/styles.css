@@ -223,3 +223,15 @@ select { background: var(--bg-solid); color: var(--text); border: 1px solid var(
 .tag.gold { color: #ffd36b; border-color: #ffd36b; background: rgba(255, 211, 107, 0.12); }
 .res.bump b { animation: creditBump 0.35s ease-out; }
 @keyframes creditBump { 0% { color: #ffe14d; transform: scale(1.25); } 100% { transform: scale(1); } }
+
+/* --- Power: brownout / overcharge feedback --- */
+.res.brownout { animation: brownPulse 0.9s ease-in-out infinite; }
+.res.brownout label::after { content: ' \26A1 BROWNOUT'; color: #ff5a3c; font-weight: 700; }
+.res.overcharge label::after { content: ' \26A1 OVERCHARGE'; color: #5fe6ff; font-weight: 700; }
+.res.overcharge b { color: #5fe6ff; text-shadow: 0 0 8px rgba(95, 230, 255, 0.7); }
+.res b.good { color: #5fe6ff; }
+@keyframes brownPulse { 0%, 100% { background: transparent; } 50% { background: rgba(255, 60, 40, 0.22); } }
+.card.brown { box-shadow: inset 0 0 0 1px rgba(255, 90, 60, 0.7); }
+.card.brown .ct::after { content: ' \26A1'; color: #ff5a3c; }
+.tag.over { color: #5fe6ff; border-color: #5fe6ff; background: rgba(95, 230, 255, 0.12); }
+.res b { white-space: nowrap; }

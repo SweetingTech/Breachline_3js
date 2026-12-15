@@ -63,3 +63,4 @@ The bot uses a fixed build order and never reacts to adaptation. A human who ada
 - [x] Third upgrade tier for every structure; tiered models; upgrade light-column effect; affordable-upgrade chevrons
 - [x] Realism pass: PBR floor and hull maps, RoomEnvironment IBL, half-resolution GTAO (High), SMAA, bevelled geometry, fresnel shield dome
 - [x] Performance: static scenery and tower parts merged per material, shadows refreshed at 20 Hz, 60 fps cap, adaptive quality, Medium default
+- [x] Power overcharge (up to +25% at 150% supply) and brownout feedback: top-bar state, LOW/BATT icons, flickering or crackling lights, build-card warnings, power overlay in network view, brownout alert sound

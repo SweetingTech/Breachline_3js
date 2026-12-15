@@ -161,6 +161,7 @@ export type GameEvent =
   | { t: 'waveStart'; wave: number }
   | { t: 'waveClear'; wave: number; bonus: number }
   | { t: 'uplink'; lost: number; restored: number }
+  | { t: 'power'; state: 'brownout' | 'nominal' | 'overcharge'; supply: number; demand: number }
   | { t: 'directive'; id: number; directive: Directive; queued: boolean }
   | { t: 'adapt'; report: AdaptationReport }
   | { t: 'log'; text: string; level: 'info' | 'warn' | 'alert' | 'good' }

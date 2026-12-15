@@ -38,6 +38,8 @@ interface TowerView {
   recoilT: number;
   /** Bobbing chevron shown when an upgrade is affordable. */
   upgradeHint: THREE.Sprite;
+  /** Lightning icon shown while the structure is under-powered. */
+  powerIcon: THREE.Sprite;
 }
 
 interface EnemyLayer {
@@ -143,6 +145,9 @@ export class GameRenderer {
   private smaa: SMAAPass;
   private bossMarkers!: THREE.InstancedMesh;
   private hintTex = textTexture('\u25B2', '#ffe14d', 72);
+  private lowPowerTex = textTexture('LOW POWER', '#ff5a3c', 36);
+  private batteryTex = textTexture('BATTERY', '#ffb030', 36);
+  private powerDiscs!: THREE.InstancedMesh;
   /** Set by the controller; decides when the upgrade chevron is shown. */
   upgradeAffordable: UpgradeAffordable = () => false;
 
@@ -223,10 +228,11 @@ export class GameRenderer {
 
   private *aoExcluded(): Iterable<THREE.Object3D> {
     yield this.effects.group;
-    yield* [this.hpBg, this.hpFill, this.shieldFill, this.fields, this.links, this.packets, this.flow, this.bossMarkers];
+    yield* [this.hpBg, this.hpFill, this.shieldFill, this.fields, this.links, this.packets, this.flow, this.bossMarkers, this.powerDiscs];
     yield* [this.hoverTile, this.ringWeapon, this.ringSensor, this.ringComm, this.previewLinks, this.selectMarker];
     for (const tv of this.towers.values()) {
       yield tv.upgradeHint;
+      yield tv.powerIcon;
       yield tv.commRing;
       if (tv.bubble) yield tv.bubble;
     }
@@ -441,6 +447,16 @@ export class GameRenderer {
       32,
     );
     this.bossMarkers.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(32 * 3), 3);
+    // Network view power overlay: a disc under every structure, coloured by its sector's power state.
+    this.powerDiscs = new THREE.InstancedMesh(
+      new THREE.RingGeometry(0.55, 0.95, 32).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }),
+      400,
+    );
+    this.powerDiscs.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(400 * 3), 3);
+    this.powerDiscs.count = 0;
+    this.powerDiscs.frustumCulled = false;
+    this.scene.add(this.powerDiscs);
     this.bossMarkers.count = 0;
     this.bossMarkers.frustumCulled = false;
     this.scene.add(this.bossMarkers);
@@ -793,8 +809,28 @@ export class GameRenderer {
       else if (s.jammed) trim.emissive.setHex(Math.sin(this.time * 20) > 0 ? 0xb040ff : 0x200030);
       else if (!s.coreLinked) trim.emissive.setHex(s.uplink ? 0x4d8bff : 0xff8c1a);
       else trim.emissive.setHex(base);
+      // Power feedback. Brownout: lights stutter and a warning icon appears. Overcharge: hotter
+      // lights and electrical crackle. Jamming has its own purple strobe, so it is excluded here.
+      const draws = s.stats.power > 0;
+      const brown = draws && !s.jammed && s.efficiency < 0.99;
+      const over = draws && s.efficiency > 1.01;
       const acc = m.accents[1]!;
-      acc.emissiveIntensity = (s.fireFlash > 0 ? 5 : 2.2) * (0.35 + 0.65 * Math.min(1, s.efficiency));
+      let glowK = 0.35 + 0.65 * Math.min(1, s.efficiency);
+      if (brown) glowK *= Math.random() < (1 - s.efficiency) * 0.5 ? 0.1 : 1;
+      if (over) glowK *= 1 + (s.efficiency - 1) * 2.4;
+      acc.emissiveIntensity = (s.fireFlash > 0 ? 5 : 2.2) * glowK;
+      // A brownout warning outranks the upgrade chevron.
+      tv.powerIcon.visible = brown;
+      if (brown) tv.upgradeHint.visible = false;
+      if (brown) {
+        const battery = s.efficiency <= 0.41;
+        tv.powerIcon.material.map = battery ? this.batteryTex : this.lowPowerTex;
+        tv.powerIcon.position.y = 2.7 + (s.kind === 'overwatch' ? 1.6 : 0);
+        tv.powerIcon.material.opacity = 0.65 + 0.35 * Math.sin(this.time * 6 + s.id);
+      }
+      if (over && Math.random() < (s.efficiency - 1) * 0.25) {
+        this.effects.sparks(this.toWorld(s.x + (Math.random() - 0.5) * 0.6, s.y + (Math.random() - 0.5) * 0.6, 0.9 + Math.random() * 0.6), 2, 0x9fe8ff, 2.5);
+      }
       tv.commRing.visible = view.showNetwork;
       if (tv.bubble) {
         const k = s.stats.shieldCapacity > 0 ? s.shieldPool / s.stats.shieldCapacity : 0;
@@ -818,12 +854,17 @@ export class GameRenderer {
     upgradeHint.renderOrder = 15;
     upgradeHint.visible = false;
     model.root.add(upgradeHint);
+    const powerIcon = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.lowPowerTex, transparent: true, depthTest: false, depthWrite: false }));
+    powerIcon.scale.set(2.2, 0.82, 1);
+    powerIcon.renderOrder = 15;
+    powerIcon.visible = false;
+    model.root.add(powerIcon);
     const commRing = new THREE.LineLoop(circle(), new THREE.LineBasicMaterial({ color: 0x4d8bff, transparent: true, opacity: 0.35 }));
     commRing.position.y = 0.1;
     commRing.scale.setScalar(s.stats.commRange * TILE);
     commRing.visible = false;
     model.root.add(commRing);
-    const tv: TowerView = { model, level: s.level, pips, commRing, recoilT: 0, upgradeHint };
+    const tv: TowerView = { model, level: s.level, pips, commRing, recoilT: 0, upgradeHint, powerIcon };
     if (s.kind === 'bastion') {
       tv.bubble = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2), shieldMaterial());
       model.root.add(tv.bubble);
@@ -840,7 +881,7 @@ export class GameRenderer {
     const next = buildTowerModel(s.kind, s.level);
     next.root.position.copy(old.root.position);
     next.head.rotation.y = old.head.rotation.y;
-    for (const child of [tv.pips, tv.commRing, tv.upgradeHint, ...(tv.bubble ? [tv.bubble] : [])]) next.root.add(child);
+    for (const child of [tv.pips, tv.commRing, tv.upgradeHint, tv.powerIcon, ...(tv.bubble ? [tv.bubble] : [])]) next.root.add(child);
     this.dynamic.remove(old.root);
     this.dynamic.add(next.root);
     tv.model = next;
@@ -1060,9 +1101,33 @@ export class GameRenderer {
       }
       n++;
     }
+    this.syncPowerDiscs(view.showNetwork);
     this.links.geometry.setDrawRange(0, n * 2);
     this.packets.geometry.setDrawRange(0, np);
     posAttr.needsUpdate = colAttr.needsUpdate = pktPos.needsUpdate = pktCol.needsUpdate = true;
+  }
+
+  /** Network view overlay: red = brownout, amber = battery, green = nominal, cyan = overcharged. */
+  private syncPowerDiscs(show: boolean): void {
+    let n = 0;
+    if (show) {
+      const pos = new THREE.Vector3();
+      for (const s of this.world.structures.values()) {
+        if (n >= 400) break;
+        const comp = this.world.network.components[s.component];
+        const eff = comp ? comp.efficiency : 1;
+        const supplyOnly = comp ? comp.demand === 0 : true;
+        const col = eff <= 0.41 && !supplyOnly ? 0xffb030 : eff < 0.99 ? 0xff3a2a : eff > 1.01 ? 0x5fe6ff : 0x4dff8a;
+        this.toWorld(s.x, s.y, 0.09, pos);
+        const pulse = eff < 0.99 ? 1 + Math.sin(this.time * 8) * 0.08 : 1;
+        _m.compose(pos, _q.identity(), _s.setScalar(TILE * 0.95 * pulse));
+        this.powerDiscs.setMatrixAt(n, _m);
+        this.powerDiscs.setColorAt(n++, _c.setHex(col).multiplyScalar(1.6));
+      }
+    }
+    this.powerDiscs.count = n;
+    this.powerDiscs.instanceMatrix.needsUpdate = true;
+    if (this.powerDiscs.instanceColor) this.powerDiscs.instanceColor.needsUpdate = true;
   }
 
   private setRing(ring: THREE.LineLoop, x: number, y: number, r: number, color: number): void {

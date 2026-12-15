@@ -96,6 +96,8 @@ export class World {
   private uplinkLost = 0;
   private uplinkRestored = 0;
   private uplinkReportAt = 0;
+  private lastPowerState: 'brownout' | 'nominal' | 'overcharge' | null = null;
+  private powerReportAt = 0;
 
   constructor(opts: WorldOptions = {}) {
     this.map = opts.map ?? MERIDIAN;
@@ -430,8 +432,33 @@ export class World {
       this.uplinkLost = this.uplinkRestored = 0;
       this.uplinkReportAt = this.time + 2;
     }
+    this.reportCorePower(structural);
     this.refreshCompute();
     if (structural) this.refreshIntel();
+  }
+
+  /** The core sector's power state, as the player sees it in the top bar. */
+  corePowerState(): 'brownout' | 'nominal' | 'overcharge' {
+    const comp = this.network.components[this.network.componentOf.get(CORE_ID)!];
+    if (!comp) return 'nominal';
+    return comp.efficiency < 0.999 ? 'brownout' : comp.efficiency > 1.001 ? 'overcharge' : 'nominal';
+  }
+
+  /** Announces changes in the core sector's power state (debounced against flickering links). */
+  private reportCorePower(immediate: boolean): void {
+    const state = this.corePowerState();
+    // Player actions report at once; link flicker from disruptors is rate-limited.
+    if (state === this.lastPowerState || (!immediate && this.time < this.powerReportAt)) return;
+    const comp = this.network.components[this.network.componentOf.get(CORE_ID)!]!;
+    const first = this.lastPowerState === null;
+    this.lastPowerState = state;
+    this.powerReportAt = this.time + 2;
+    if (first && state === 'nominal') return;
+    const pct = Math.round(comp.efficiency * 100);
+    if (state === 'brownout') this.log(`BROWNOUT: core sector ${comp.demand} demand / ${comp.supply} supply. Structures run at ${pct}% speed. Build or upgrade a Reactor.`, 'alert');
+    else if (state === 'overcharge') this.log(`Core sector overcharged: ${comp.demand} demand / ${comp.supply} supply. Structures run at ${pct}% speed.`, 'good');
+    else this.log('Core sector power nominal.', 'info');
+    this.emit({ t: 'power', state, supply: comp.supply, demand: comp.demand });
   }
 
   private refreshCompute(): void {

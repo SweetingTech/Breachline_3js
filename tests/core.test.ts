@@ -5,7 +5,7 @@ import { TOWERS, TOWER_ORDER, investedCost, statsAtLevel } from '../src/data/tow
 import { WAVES } from '../src/data/waves';
 import { ADAPT_WAVES, emptyStats, planAdaptation } from '../src/sim/adaptation';
 import { Grid } from '../src/sim/grid';
-import { BATTERY_EFFICIENCY, computeCriticality, computeNetwork, powerEfficiency, type NetNode } from '../src/sim/network';
+import { BATTERY_EFFICIENCY, OVERCHARGE_MAX, computeCriticality, computeNetwork, powerEfficiency, type NetNode } from '../src/sim/network';
 import { astar, suffixLengths } from '../src/sim/pathfinding';
 import { SpatialHash } from '../src/sim/spatial';
 import { selectTarget, type Targetable } from '../src/sim/targeting';
@@ -98,7 +98,11 @@ describe('network topology', () => {
     const net = computeNetwork([node(0, 0, 0, { supply: 10, isCore: true }), node(1, 2, 0, { demand: 20 }), node(2, 30, 0, { demand: 4 })]);
     expect(net.components[net.componentOf.get(1)!]!.efficiency).toBeCloseTo(0.5);
     expect(net.components[net.componentOf.get(2)!]!.efficiency).toBe(BATTERY_EFFICIENCY);
-    expect(powerEfficiency(10, 5)).toBe(1);
+    expect(powerEfficiency(10, 10)).toBe(1);
+    expect(powerEfficiency(12.5, 10)).toBeCloseTo(1.125);
+    expect(powerEfficiency(15, 10)).toBeCloseTo(OVERCHARGE_MAX);
+    expect(powerEfficiency(100, 10)).toBeCloseTo(OVERCHARGE_MAX);
+    expect(powerEfficiency(1, 10)).toBe(BATTERY_EFFICIENCY);
   });
   it('identifies single points of failure; redundancy removes them', () => {
     // Chain: core - hub - a - b ; hub is critical.

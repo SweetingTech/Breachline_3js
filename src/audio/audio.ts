@@ -8,6 +8,7 @@ export type Sfx =
   | 'kill'
   | 'build'
   | 'upgrade'
+  | 'brownout'
   | 'sell'
   | 'destroyed'
   | 'alarm'
@@ -166,6 +167,10 @@ export class AudioSystem {
         [523, 784, 1046, 1568].forEach((f, i) => this.tone(f, 0.22, 'triangle', 0.1, undefined, 0.1 + i * 0.07));
         this.burst(0.5, 0.12, 4000, 'highpass');
         break;
+      case 'brownout':
+        this.tone(120, 0.5, 'sawtooth', 0.09, 55);
+        this.tone(60, 0.5, 'square', 0.05, 40, 0.05);
+        break;
       case 'sell':
         this.tone(660, 0.1, 'triangle', 0.1, 330);
         break;
@@ -235,6 +240,10 @@ export class AudioSystem {
           break;
         case 'emp':
           this.play('linkLost');
+          break;
+        case 'power':
+          if (e.state === 'brownout') this.play('brownout');
+          else if (e.state === 'overcharge') this.play('linkRestored');
           break;
         case 'earlyCall':
           this.play('waveClear');
