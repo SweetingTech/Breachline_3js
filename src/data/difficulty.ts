@@ -1,0 +1,40 @@
+import type { Difficulty, DifficultyDef } from '../sim/types';
+
+export const DIFFICULTIES: Record<Difficulty, DifficultyDef> = {
+  easy: {
+    id: 'easy',
+    name: 'Cadet',
+    description: 'Weaker hulls, generous resources, a cautious Incursion.',
+    hpMult: 0.75,
+    countMult: 0.85,
+    startCredits: 480,
+    startMunitions: 500,
+    coreIntegrity: 30,
+    adaptStrength: 0.15,
+    rewardMult: 1.2,
+  },
+  normal: {
+    id: 'normal',
+    name: 'Operator',
+    description: 'The intended experience. The Incursion adapts to dominant strategies.',
+    hpMult: 1,
+    countMult: 1,
+    startCredits: 380,
+    startMunitions: 420,
+    coreIntegrity: 20,
+    adaptStrength: 0.25,
+    rewardMult: 1,
+  },
+  hard: {
+    id: 'hard',
+    name: 'Architect',
+    description: 'Tougher machines, larger waves, aggressive adaptation.',
+    hpMult: 1.3,
+    countMult: 1.2,
+    startCredits: 340,
+    startMunitions: 360,
+    coreIntegrity: 12,
+    adaptStrength: 0.35,
+    rewardMult: 0.95,
+  },
+};
