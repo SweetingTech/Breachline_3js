@@ -1,1 +1,64 @@
-# Breachline_3js
+# BREACHLINE: Autonomous Defense
+
+A tactical sci-fi tower defense game built with Three.js and TypeScript. You defend the Meridian Research Annex against **The Incursion**, an adaptive machine intelligence. Your towers aren't standalone guns. They are nodes in a distributed defense network, so the shape of that network matters as much as the firepower.
+
+> You don't just design the defense. You architect it.
+
+## Quick start
+
+```bash
+npm install
+npm run dev        # http://localhost:5173
+npm test           # Vitest gameplay-system tests
+npm run build      # type-check + production build to dist/
+```
+
+To get a headless balance report, run `npx vite-node scripts/balance.ts normal`. It plays the whole campaign with a scripted bot and prints stats for each wave.
+
+## What makes it different
+
+| System | In game |
+| --- | --- |
+| Agent communication | Linked towers share sensor contacts. A Longshot (9 range, 3.5 sensors) fires on anything its sector sees. |
+| Electronic warfare | Blackout pulses strip shields, slow enemies, reveal cloaked units and suppress enemy jammers. Jammers cut your structures off the network. |
+| Network integrity | Lose a relay and the structures behind it are cut off. The Topology panel points out single points of failure. |
+| Adaptive enemies | From wave 4 onward, the Incursion measures your damage mix, overkill, shield stripping and network centralization, then fields counter-units. It always announces this in Wave Intel first, and its budget is capped. |
+| Command hierarchy | An Overwatch gives its sector local command authority, even when the sector is cut off from the core. It can also broadcast one directive to every tower in its sector. |
+| Threat intelligence | Overwatch radar marks targets, which then take +20–35% damage from its sector. |
+| Autonomous execution | Disconnected towers keep fighting with local sensors and their last directive. New orders are queued until command reach returns. |
+| Resource management | **Credits** pay for construction. **Munitions** are spent per shot. **Power** is shared per network sector, and cut-off sectors fall back to 40% battery. **Processing** limits how many towers can run advanced directives. |
+
+## Structures
+
+| # | Name | Role | Weakness |
+| --- | --- | --- | --- |
+| 1 | Sentinel | Rapid-fire, hits air and ground | Kinetic rounds glance off armor |
+| 2 | Longshot | Long-range splash artillery | Can't hit air; blind without network intel |
+| 3 | Blackout | EW pulse: shield strip, slow, jammer suppression, cloak reveal | Almost no damage |
+| 4 | Hive | Drones that chase targets anywhere in a 9–12 tile leash | Low burst; leash shrinks when isolated |
+| 5 | Overwatch | Relay, radar, cloak detection, target marking, sector command, +processing | Unarmed; single point of failure |
+| 6 | Bastion | Regenerating shield that absorbs damage to nearby structures | Power hungry; doesn't stop leaks |
+| 7 | Reactor | Powers its network sector | High-value target |
+| 8 | Fabricator | Produces credits and munitions while linked to the core | Fragile; slow to pay off |
+
+Every structure has two upgrades.
+
+**Enemies:** Mite (swarm), Juggernaut (armor), Aegis (shield), Wasp (air), Jammer (EW), Severer (comms disruptor), Ghost (cloaked infiltrator that hunts relays), Ram (siege), and the Overmind boss.
+
+## Controls
+
+| Action | Input |
+| --- | --- |
+| Pan / rotate / zoom / tilt | WASD or right-drag · Q/E or middle-drag · wheel · R/F |
+| Build | 1–8, then click (hold Shift to keep building) |
+| Select, cancel | Left-click · Esc or right-click |
+| Upgrade / sell / cycle directive | U · X · T |
+| Launch wave · pause · speed | Enter · Space · `[` `]` |
+| Network overlay · route overlay · center on core · help | N · L · C · H |
+
+## Documentation
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) covers module layout, simulation design and key decisions.
+- [docs/STATUS.md](docs/STATUS.md) tracks implementation status, the balance report and known limitations.
+
+All models, textures and sounds are generated procedurally at runtime. There are no external assets and no network calls.
