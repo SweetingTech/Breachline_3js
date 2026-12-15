@@ -6,7 +6,7 @@ import type { GameEvent, Structure } from '../sim/entities';
 import { sellValue } from '../sim/economy';
 import { ADVANCED_DIRECTIVES, DIRECTIVE_HELP, DIRECTIVE_LABELS } from '../sim/targeting';
 import type { Difficulty, Directive, TowerKind } from '../sim/types';
-import { CORE_ID, type World } from '../sim/world';
+import { CORE_ID, earlyCallBonus, type World } from '../sim/world';
 
 export interface UiActions {
   selectBuild(kind: TowerKind | null): void;
@@ -322,6 +322,8 @@ export class Hud {
     this.drawMinimap(view);
   }
 
+  private lastCredits = Infinity;
+
   private setRes(key: string, text: string, cls = '', bar?: number): void {
     const r = this.res[key]!;
     const b = r.querySelector('b')!;
@@ -337,7 +339,16 @@ export class Hud {
   private updateTopbar(view: HudView): void {
     const w = this.world;
     this.setRes('wave', `${Math.min(w.waveIndex + 1, w.waves.length)} / ${w.waves.length}`);
-    this.setRes('credits', String(Math.floor(w.credits)));
+    const cr = Math.floor(w.credits);
+    if (cr > this.lastCredits + 0.5) {
+      // Restart the bump animation whenever kills or bonuses pay out.
+      const r = this.res.credits!;
+      r.classList.remove('bump');
+      void r.offsetWidth;
+      r.classList.add('bump');
+    }
+    this.lastCredits = cr;
+    this.setRes('credits', String(cr));
     this.setRes('munitions', String(Math.floor(w.munitions)), w.munitions < 30 ? 'bad' : w.munitions < 100 ? 'warn' : '');
     const cid = w.network.componentOf.get(CORE_ID);
     const comp = cid !== undefined ? w.network.components[cid] : undefined;
@@ -359,7 +370,15 @@ export class Hud {
     const intel = w.intel;
     const key = `${intel.index}|${w.phase}|${intel.adaptation?.title ?? ''}|${intel.adaptation?.units.map((u) => u.count).join(',') ?? ''}`;
     const launch = this.el.launch as HTMLButtonElement;
-    launch.disabled = w.phase !== 'build';
+    const early = w.canCallEarly();
+    launch.disabled = w.phase !== 'build' && !early;
+    const label = w.phase === 'combat'
+      ? early
+        ? `CALL NEXT WAVE <small>+${Math.round(earlyCallBonus(w.waveIndex + 1) * w.diff.rewardMult)} cr</small> <span class="kbd">Enter</span>`
+        : 'WAVE DEPLOYING… <span class="kbd">Enter</span>'
+      : 'LAUNCH WAVE <span class="kbd">Enter</span>';
+    if (launch.innerHTML !== label) launch.innerHTML = label;
+    launch.classList.toggle('early', early);
     if (key === this.intelKey) return;
     this.intelKey = key;
     const body = this.el.intelBody!;
@@ -373,9 +392,14 @@ export class Hud {
       })
       .join('');
     const a = intel.adaptation;
-    body.querySelector('.adaptbox')!.innerHTML = a
-      ? `<div class="adapt"><b>⚠ INCURSION ADAPTATION — ${esc(a.title)}</b>${esc(a.reason)}<br/>Reinforcements: ${a.units.map((u) => `+${u.count} ${ENEMIES[u.enemy].name}`).join(', ')}<em>Counter: ${esc(a.counter)}</em></div>`
-      : '';
+    const boss = intel.boss;
+    body.querySelector('.adaptbox')!.innerHTML =
+      (boss
+        ? `<div class="bossbox" style="--bc:${hex(boss.color)}"><b>☠ BOSS — ${esc(boss.name)}</b><span>${esc(boss.title)}</span>${esc(boss.description)}</div>`
+        : '') +
+      (a
+        ? `<div class="adapt"><b>⚠ INCURSION ADAPTATION — ${esc(a.title)}</b>${esc(a.reason)}<br/>Reinforcements: ${a.units.map((u) => `+${u.count} ${ENEMIES[u.enemy].name}`).join(', ')}<em>Counter: ${esc(a.counter)}</em></div>`
+        : '');
   }
 
   private structureTitle(s: Structure): string {
@@ -411,7 +435,7 @@ export class Hud {
     }
     const def = TOWERS[s.kind];
     // Volatile values (targeting text, hull, damage) are patched in place so buttons stay clickable mid-combat.
-    const key = [s.id, s.level, s.directive, s.pendingDirective, s.uplink, s.coreLinked, s.networked, s.jammed, s.efficiency.toFixed(1), s.computeOk, w.credits >= (def.upgrades[s.level]?.cost ?? Infinity), this.critDeps.get(s.id) ?? 0].join('|');
+    const key = [s.id, s.level, s.stun > 0, s.directive, s.pendingDirective, s.uplink, s.coreLinked, s.networked, s.jammed, s.efficiency.toFixed(1), s.computeOk, w.credits >= (def.upgrades[s.level]?.cost ?? Infinity), this.critDeps.get(s.id) ?? 0].join('|');
     if (key === this.inspectKey) {
       this.patchInspect(s);
       return;
@@ -419,6 +443,7 @@ export class Hud {
     this.inspectKey = key;
     const tags: string[] = [];
     tags.push(s.coreLinked ? '<span class="tag ok">Core uplink</span>' : s.uplink ? '<span class="tag ok">Overwatch command</span>' : '<span class="tag warn">Autonomous</span>');
+    if (s.stun > 0) tags.push('<span class="tag bad">EMP — offline</span>');
     if (s.networked) tags.push('<span class="tag ok">Data link</span>');
     else tags.push('<span class="tag bad">Isolated</span>');
     if (s.jammed) tags.push('<span class="tag vio">Jammed</span>');
@@ -441,7 +466,7 @@ export class Hud {
     if (st.analyze) rows.push(['Target marking', `+${Math.round(st.analyze * 100)}% damage`]);
     if (def.armed) rows.push(['Damage dealt / kills', '<span data-live="dealt"></span>']);
     const up = def.upgrades[s.level];
-    let html = `<div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:19px;font-weight:700;color:${hex(def.color)}">${this.structureTitle(s)}</span><span class="tag ok">Mk ${s.level + 1}</span></div>
+    let html = `<div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:19px;font-weight:700;color:${hex(def.color)}">${this.structureTitle(s)}</span><span class="tag ${s.level >= def.upgrades.length ? 'gold' : 'ok'}">Tier ${s.level} / ${def.upgrades.length}</span></div>
       <div class="desc">${def.role}</div>
       <div class="hpbar"><i data-live="hpbar"></i></div>
       <div class="stat-row"><span>Hull</span><b data-live="hull"></b></div>

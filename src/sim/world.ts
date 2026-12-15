@@ -1,3 +1,4 @@
+import { BOSSES, type BossDef } from '../data/bosses';
 import { DIFFICULTIES } from '../data/difficulty';
 import { ENEMIES } from '../data/enemies';
 import { MERIDIAN } from '../data/maps';
@@ -12,7 +13,7 @@ import { astar, suffixLengths, toWaypoints } from './pathfinding';
 import { Rng } from './rng';
 import { SpatialHash } from './spatial';
 import { ADVANCED_DIRECTIVES, DIRECTIVE_LABELS, selectTarget, type TargetContext } from './targeting';
-import type { DamageType, Difficulty, DifficultyDef, Directive, EnemyKind, MapDef, Phase, TowerKind, Vec2, WaveDef } from './types';
+import type { DamageType, Difficulty, DifficultyDef, Directive, EnemyDef, EnemyKind, MapDef, Phase, TowerKind, Vec2, WaveDef } from './types';
 
 export const SIM_DT = 1 / 30;
 export const CORE_ID = 0;
@@ -27,13 +28,18 @@ export interface WaveIntel {
   composition: { enemy: EnemyKind; count: number }[];
   adaptation: AdaptationReport | null;
   threat: number;
+  boss: BossDef | null;
 }
 
 interface SpawnOrder {
   time: number;
   enemy: EnemyKind;
   spawn: number;
+  boss?: BossDef;
 }
+
+/** Bonus for calling the next wave before the field is clear. */
+export const earlyCallBonus = (waveNumber: number): number => 20 + waveNumber * 4;
 
 export interface WorldOptions {
   difficulty?: Difficulty;
@@ -169,6 +175,7 @@ export class World {
       kills: 0,
       fireFlash: 0,
       hitFlash: 0,
+      stun: 0,
     };
     this.structures.set(s.id, s);
     this.grid.setOccupant(tx, ty, s.id);
@@ -240,8 +247,25 @@ export class World {
     return n;
   }
 
+  /** The next wave may be called early once the current wave (boss included) has fully deployed. */
+  canCallEarly(): boolean {
+    return this.phase === 'combat' && this.spawnQueue.length === 0 && this.waveIndex + 1 < this.waves.length;
+  }
+
+  /**
+   * Launches the next wave. In the build phase this starts combat; during combat it calls the next
+   * wave early (once the current one has fully deployed) for a credit bonus, while survivors remain.
+   */
   launchWave(): boolean {
-    if (this.phase !== 'build') return false;
+    if (this.phase === 'combat') {
+      if (!this.canCallEarly()) return false;
+      const bonus = Math.round(earlyCallBonus(this.waveIndex + 1) * this.diff.rewardMult);
+      this.finalizeWave();
+      this.economy.earn(bonus);
+      this.emit({ t: 'earlyCall', wave: this.waveIndex, bonus });
+      this.log(`Next wave called early: +${bonus} bonus credits.`, 'good');
+      this.intel = this.buildIntel();
+    } else if (this.phase !== 'build') return false;
     const wave = this.waves[this.waveIndex];
     if (!wave) return false;
     this.phase = 'combat';
@@ -267,6 +291,11 @@ export class World {
       this.emit({ t: 'adapt', report: adapt });
       this.log(`INCURSION ADAPTATION — ${adapt.title}: ${adapt.reason}`, 'alert');
     }
+    const boss = BOSSES[wave.boss];
+    if (boss) {
+      const last = orders.reduce((m, o) => Math.max(m, o.time), 0);
+      orders.push({ time: last + 5, enemy: boss.base, spawn: boss.spawn, boss });
+    }
     orders.sort((a, b) => a.time - b.time);
     this.spawnQueue = orders;
     this.emit({ t: 'waveStart', wave: this.waveIndex });
@@ -284,7 +313,7 @@ export class World {
 
   private buildIntel(): WaveIntel {
     const wave = this.waves[this.waveIndex];
-    if (!wave) return { index: this.waveIndex, name: 'Complete', briefing: '', composition: [], adaptation: null, threat: 0 };
+    if (!wave) return { index: this.waveIndex, name: 'Complete', briefing: '', composition: [], adaptation: null, threat: 0, boss: null };
     const comp = new Map<EnemyKind, number>();
     let threat = 0;
     for (const g of wave.groups) {
@@ -306,6 +335,7 @@ export class World {
       composition: [...comp.entries()].map(([enemy, count]) => ({ enemy, count })),
       adaptation,
       threat,
+      boss: BOSSES[wave.boss] ?? null,
     };
   }
 
@@ -467,16 +497,21 @@ export class World {
     if (this.spawnQueue.length === 0 && this.enemies.length === 0) this.endWave();
   }
 
-  private endWave(): void {
+  /** Pays out and records the current wave, then advances the wave counter. */
+  private finalizeWave(): void {
     const n = this.waveIndex + 1;
     const bonus = Math.round(waveClearBonus(n) * this.diff.rewardMult);
     this.economy.earn(bonus);
     this.economy.supply(waveResupply(n));
     this.history.push(this.stats);
-    for (const p of this.projectiles) p.active = false;
     this.emit({ t: 'waveClear', wave: this.waveIndex, bonus });
     this.log(`Wave ${n} repelled. +${bonus} credits, munitions resupplied.`, 'good');
     this.waveIndex++;
+  }
+
+  private endWave(): void {
+    this.finalizeWave();
+    for (const p of this.projectiles) p.active = false;
     if (this.waveIndex >= this.waves.length) {
       this.phase = 'victory';
       this.emit({ t: 'victory' });
@@ -490,12 +525,48 @@ export class World {
   private spawnDue(): void {
     while (this.spawnQueue.length && this.spawnQueue[0]!.time <= this.waveTime) {
       const o = this.spawnQueue.shift()!;
-      this.spawnEnemy(o.enemy, o.spawn);
+      if (o.boss) this.spawnBoss(o.boss);
+      else this.spawnEnemy(o.enemy, o.spawn);
     }
   }
 
-  spawnEnemy(kind: EnemyKind, spawn: number, at?: Enemy): Enemy {
-    const def = ENEMIES[kind];
+  /** Spawns a wave boss: a modified chassis of its base archetype with boss abilities. */
+  spawnBoss(b: BossDef): Enemy {
+    const base = ENEMIES[b.base];
+    const def: EnemyDef = {
+      ...base,
+      name: b.name,
+      archetype: 'Boss',
+      description: b.description,
+      hp: base.hp * b.hpMult,
+      shield: base.shield + b.shieldBonus,
+      shieldRegen: Math.max(base.shieldRegen, b.shieldBonus > 0 ? 20 : 0),
+      armor: base.armor + b.armorBonus,
+      speed: base.speed * b.speedMult,
+      reward: b.reward,
+      leak: b.leak,
+      radius: base.radius * b.scale,
+      color: b.color,
+      jamRadius: b.jamRadius ?? base.jamRadius,
+      cutRadius: b.cutRadius ?? base.cutRadius,
+      siegeRange: b.siege?.range ?? base.siegeRange,
+      siegeDamage: b.siege?.damage ?? base.siegeDamage,
+      siegeInterval: b.siege?.interval ?? base.siegeInterval,
+      spawnKind: b.summon?.kind ?? base.spawnKind,
+      spawnCount: b.summon?.count ?? base.spawnCount,
+      spawnInterval: b.summon?.interval ?? base.spawnInterval,
+    };
+    const e = this.spawnEnemy(b.base, b.spawn, undefined, def);
+    e.boss = b;
+    e.scale = b.scale;
+    e.name = b.name;
+    this.emit({ t: 'bossSpawn', name: b.name, title: b.title });
+    this.log(`BOSS DETECTED: ${b.name}, ${b.title}. ${b.description}`, 'alert');
+    return e;
+  }
+
+  spawnEnemy(kind: EnemyKind, spawn: number, at?: Enemy, override?: EnemyDef): Enemy {
+    const def = override ?? ENEMIES[kind];
     const hp = def.hp * this.diff.hpMult * (1 + this.waveIndex * 0.035);
     const shield = def.shield * this.diff.hpMult;
     let path: Vec2[];
@@ -505,7 +576,7 @@ export class World {
     let y: number;
     if (def.flying) {
       const road = this.roadPaths[spawn % this.roadPaths.length]!.points;
-      const start = { x: road[0]!.x, y: road[0]!.y + this.rng.range(-1.5, 1.5) };
+      const start = at ? { x: at.x + this.rng.range(-0.5, 0.5), y: at.y + this.rng.range(-0.5, 0.5) } : { x: road[0]!.x, y: road[0]!.y + this.rng.range(-1.5, 1.5) };
       path = [start, { ...this.core }];
       suffix = suffixLengths(path);
       x = start.x;
@@ -561,6 +632,13 @@ export class World {
       structureDist: Infinity,
       alive: true,
       phase: this.rng.next() * Math.PI * 2,
+      boss: null,
+      scale: 1,
+      hasteTimer: 0,
+      hasteCd: 3,
+      empCd: 4,
+      cloakTimer: 0,
+      cloakCd: 3,
     };
     this.enemies.push(e);
     this.emit({ t: 'spawn', enemy: kind, x, y });
@@ -575,7 +653,7 @@ export class World {
       e.markComp = -1;
       e.markBonus = 0;
       e.revealTimer = Math.max(0, e.revealTimer - SIM_DT);
-      e.revealed = !e.def.cloaked || e.revealTimer > 0;
+      e.revealed = !this.isCloaked(e) || e.revealTimer > 0;
     }
     // Detectors reveal cloaked units globally (visibility), but only share the contact inside their sector.
     const sensors: { comp: number; x: number; y: number; r: number; detect: boolean; analyze: number }[] = [];
@@ -596,7 +674,7 @@ export class World {
       if (!sn.detect) continue;
       this.scratch.length = 0;
       for (const e of this.spatial.query(sn.x, sn.y, sn.r, this.scratch)) {
-        if (e.def.cloaked) {
+        if (this.isCloaked(e)) {
           e.revealed = true;
           e.revealTimer = Math.max(e.revealTimer, 0.5);
         }
@@ -624,6 +702,10 @@ export class World {
       this.economy.earn(s.stats.income * s.efficiency * dt);
       this.economy.supply(s.stats.munitionsIncome * s.efficiency * dt);
     }
+  }
+
+  isCloaked(e: Enemy): boolean {
+    return e.def.cloaked || e.cloakTimer > 0;
   }
 
   /** Whether structure s knows about enemy e (own sensors, or shared by its sector). */
@@ -679,6 +761,13 @@ export class World {
 
   private updateStructure(s: Structure, dt: number): void {
     const def = TOWERS[s.kind];
+    if (s.stun > 0) {
+      s.stun = Math.max(0, s.stun - dt);
+      s.decision = { targetId: -1, summary: `EMP STRIKE \u2014 systems rebooting (${s.stun.toFixed(1)}s).`, intel: 'none', candidates: 0 };
+      s.targetId = -1;
+      for (const d of s.drones) this.moveToward(d, s, DRONE_SPEED * dt);
+      return;
+    }
     if (s.kind === 'bastion') {
       s.shieldPool = Math.min(s.stats.shieldCapacity, s.shieldPool + s.stats.shieldRegen * s.efficiency * dt);
       return;
@@ -745,7 +834,7 @@ export class World {
     const hit = this.spatial.query(s.x, s.y, s.stats.weaponRange, this.scratch).slice();
     for (const e of hit) {
       if (!e.alive) continue;
-      if (e.def.cloaked) {
+      if (this.isCloaked(e)) {
         e.revealTimer = 2;
         e.revealed = true;
       }
@@ -961,8 +1050,8 @@ export class World {
       this.stats.kills++;
       this.totalKills++;
       if (src) src.kills++;
-      this.emit({ t: 'kill', enemy: e.kind, x: e.x, y: e.y, reward });
-      if (e.kind === 'overmind') this.log('OVERMIND DESTROYED.', 'good');
+      this.emit({ t: 'kill', enemy: e.kind, x: e.x, y: e.y, reward, boss: !!e.boss });
+      if (e.boss) this.log(`BOSS DESTROYED: ${e.boss.name}. +${reward} credits.`, 'good');
     }
     return dealt;
   }
@@ -998,7 +1087,48 @@ export class World {
   // ---------------------------------------------------------------- enemies
 
   enemySpeed(e: Enemy): number {
-    return e.def.speed * (e.slowTimer > 0 ? 1 - e.slowAmount : 1);
+    const haste = e.hasteTimer > 0 && e.boss?.haste ? e.boss.haste.mult : 1;
+    return e.def.speed * haste * (e.slowTimer > 0 ? 1 - e.slowAmount : 1);
+  }
+
+  /** Boss abilities: regeneration, haste, EMP, shield aura and phase cloak. */
+  private updateBoss(e: Enemy, b: BossDef, dt: number): void {
+    if (b.regen) e.hp = Math.min(e.maxHp, e.hp + b.regen * this.diff.hpMult * dt);
+    if (b.haste) {
+      e.hasteTimer = Math.max(0, e.hasteTimer - dt);
+      if ((e.hasteCd -= dt) <= 0) {
+        e.hasteCd = b.haste.interval;
+        e.hasteTimer = b.haste.duration;
+      }
+    }
+    if (b.cloak) {
+      e.cloakTimer = Math.max(0, e.cloakTimer - dt);
+      if ((e.cloakCd -= dt) <= 0) {
+        e.cloakCd = b.cloak.interval;
+        e.cloakTimer = b.cloak.duration;
+      }
+    }
+    if (b.emp && (e.empCd -= dt) <= 0) {
+      e.empCd = b.emp.interval;
+      let hit = 0;
+      for (const s of this.structures.values()) {
+        if (Math.hypot(s.x - e.x, s.y - e.y) <= b.emp.radius) {
+          s.stun = Math.max(s.stun, b.emp.duration);
+          hit++;
+        }
+      }
+      this.emit({ t: 'emp', x: e.x, y: e.y, radius: b.emp.radius });
+      if (hit) this.log(`${b.name} EMP: ${hit} structure${hit > 1 ? 's' : ''} offline for ${b.emp.duration}s.`, 'warn');
+    }
+    if (b.shieldAura) {
+      const a = b.shieldAura;
+      this.scratch.length = 0;
+      for (const o of this.spatial.query(e.x, e.y, a.radius, this.scratch)) {
+        if (o === e || !o.alive) continue;
+        const cap = Math.max(o.maxShield, a.cap);
+        if (o.shield < cap) o.shield = Math.min(cap, o.shield + a.rate * dt);
+      }
+    }
   }
 
   private nearestStructure(e: Enemy, maxRange: number, prefer?: (s: Structure) => number): Structure | null {
@@ -1021,6 +1151,7 @@ export class World {
     e.suppressed = Math.max(0, e.suppressed - dt);
     e.attackTimer = Math.max(0, e.attackTimer - dt);
     e.shieldDelay = Math.max(0, e.shieldDelay - dt);
+    if (e.boss) this.updateBoss(e, e.boss, dt);
     if (e.shieldDelay <= 0 && e.shield < e.maxShield) e.shield = Math.min(e.maxShield, e.shield + e.def.shieldRegen * dt);
     let nearest = Infinity;
     for (const s of this.structures.values()) nearest = Math.min(nearest, Math.hypot(s.x - e.x, s.y - e.y));

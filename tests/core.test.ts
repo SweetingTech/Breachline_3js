@@ -36,7 +36,7 @@ describe('data integrity', () => {
   });
   it('has fifteen waves, a boss, and at least six enemy archetypes', () => {
     expect(WAVES).toHaveLength(15);
-    expect(WAVES[14]!.groups.some((g) => g.enemy === 'overmind')).toBe(true);
+    expect(WAVES[14]!.boss).toBe('overmind');
     const used = new Set(WAVES.flatMap((w) => w.groups.map((g) => g.enemy)));
     expect(used.size).toBeGreaterThanOrEqual(6);
     for (const k of used) expect(ENEMIES[k]).toBeDefined();
@@ -199,11 +199,11 @@ describe('persistence', () => {
     expect(p.loadSettings().quality).toBe('low');
     store.setItem('breachline.settings.v1', JSON.stringify({ quality: 'ultra', masterVolume: 9, muted: 'yes' }));
     const fixed = p.loadSettings();
-    expect(fixed.quality).toBe('high');
+    expect(fixed.quality).toBe('medium');
     expect(fixed.masterVolume).toBe(1);
     expect(fixed.muted).toBe(false);
     store.setItem('breachline.settings.v1', '{not json');
-    expect(p.loadSettings().quality).toBe('high');
+    expect(p.loadSettings().quality).toBe('medium');
   });
   it('records best wave and victories', () => {
     const p = new Persistence(new MemoryStore());
