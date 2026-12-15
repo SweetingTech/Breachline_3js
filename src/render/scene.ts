@@ -1,8 +1,13 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ENEMIES, ENEMY_ORDER } from '../data/enemies';
 import { CORE_STATS, TOWERS } from '../data/towers';
 import type { GameEvent, Structure } from '../sim/entities';
@@ -11,8 +16,8 @@ import type { EnemyKind, TowerKind } from '../sim/types';
 import { CORE_ID, type World } from '../sim/world';
 import { CameraRig } from './camera';
 import { Effects } from './effects';
-import { buildCoreModel, buildTowerModel, enemyGeometry, glow, metal, type TowerModel } from './models';
-import { TILE, battlefieldTexture, glowTexture, windowTexture } from './textures';
+import { buildCoreModel, buildTowerModel, enemyGeometry, glow, hull, metal, type TowerModel } from './models';
+import { TILE, battlefieldMaps, glowTexture, textTexture, windowTexture } from './textures';
 
 export type Quality = 'low' | 'medium' | 'high';
 
@@ -31,6 +36,8 @@ interface TowerView {
   commRing: THREE.LineLoop;
   bubble?: THREE.Mesh;
   recoilT: number;
+  /** Bobbing chevron shown when an upgrade is affordable. */
+  upgradeHint: THREE.Sprite;
 }
 
 interface EnemyLayer {
@@ -40,6 +47,9 @@ interface EnemyLayer {
   hover: number;
 }
 
+/** Lets the renderer show which structures the player can currently afford to upgrade. */
+export type UpgradeAffordable = (s: Structure) => boolean;
+
 const MAX_PER_KIND = 220;
 /** Enemy models are authored in tile units; scale them up to read clearly at tactical zoom. */
 const ENEMY_SCALE = 1.7;
@@ -48,7 +58,39 @@ const _q = new THREE.Quaternion();
 const _s = new THREE.Vector3();
 const _p = new THREE.Vector3();
 const _c = new THREE.Color();
+const _tmpC = new THREE.Color();
 const UP = new THREE.Vector3(0, 1, 0);
+
+/** Fresnel energy dome with a scrolling hex lattice: transparent at the centre, bright at the rim. */
+function shieldMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { color: { value: new THREE.Color(0x3dffd2) }, strength: { value: 1 }, time: { value: 0 } },
+    vertexShader: `
+      varying vec3 vN; varying vec3 vV; varying vec3 vP;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vP = position;
+        vN = normalize(mat3(modelMatrix) * normal);
+        vV = normalize(cameraPosition - wp.xyz);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }`,
+    fragmentShader: `
+      uniform vec3 color; uniform float strength; uniform float time;
+      varying vec3 vN; varying vec3 vV; varying vec3 vP;
+      void main() {
+        float f = pow(1.0 - abs(dot(normalize(vN), vV)), 2.5);
+        vec2 h = vec2(atan(vP.z, vP.x) * 6.0, vP.y * 10.0 - time * 0.6);
+        vec2 g = abs(fract(h) - 0.5);
+        float lattice = smoothstep(0.42, 0.5, max(g.x, g.y)) * 0.35;
+        float a = (f * 0.85 + lattice * (0.3 + f)) * strength;
+        gl_FragColor = vec4(color * (1.2 + f), a * 0.55);
+      }`,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+}
 
 function circle(radius = 1, segments = 96): THREE.BufferGeometry {
   const pts: THREE.Vector3[] = [];
@@ -96,24 +138,38 @@ export class GameRenderer {
   private time = 0;
   private raycaster = new THREE.Raycaster();
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private shadowClock = 0;
+  private gtao: GTAOPass;
+  private smaa: SMAAPass;
+  private bossMarkers!: THREE.InstancedMesh;
+  private hintTex = textTexture('\u25B2', '#ffe14d', 72);
+  /** Set by the controller; decides when the upgrade chevron is shown. */
+  upgradeAffordable: UpgradeAffordable = () => false;
 
   constructor(private container: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // MSAA is off: SMAA in the composer anti-aliases far more cheaply than a multisampled backbuffer.
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(1);
     this.renderer.setSize(container.clientWidth, container.clientHeight);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.0;
     container.appendChild(this.renderer.domElement);
 
     this.rig = new CameraRig(container.clientWidth / container.clientHeight);
-    this.scene.background = new THREE.Color(0x05070d);
-    this.scene.fog = new THREE.FogExp2(0x070b16, 0.0105);
+    this.scene.background = new THREE.Color(0x0a0f1a);
+    this.scene.fog = new THREE.FogExp2(0x0d1422, 0.0095);
+    // Image-based lighting: a procedural studio environment gives metals real reflections.
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.55;
+    pmrem.dispose();
 
-    this.scene.add(new THREE.HemisphereLight(0x8aa4ff, 0x1a140e, 1.3));
-    this.sun = new THREE.DirectionalLight(0xd0e0ff, 2.3);
-    this.sun.position.set(-30, 50, 20);
+    this.scene.add(new THREE.HemisphereLight(0x9fb4ff, 0x2a1e12, 0.7));
+    this.sun = new THREE.DirectionalLight(0xffe2c0, 3.2);
+    this.sun.position.set(-30, 46, 24);
     this.sun.castShadow = true;
     const sc = this.sun.shadow.camera;
     sc.left = -34;
@@ -121,18 +177,43 @@ export class GameRenderer {
     sc.top = 26;
     sc.bottom = -26;
     sc.far = 140;
-    this.sun.shadow.bias = -0.0008;
+    this.sun.shadow.bias = -0.0005;
+    this.sun.shadow.normalBias = 0.03;
+    this.sun.shadow.radius = 3;
     this.sun.shadow.mapSize.set(2048, 2048);
     this.scene.add(this.sun);
-    const rim = new THREE.DirectionalLight(0xff4fa0, 0.35);
-    rim.position.set(40, 20, -30);
+    const rim = new THREE.DirectionalLight(0x5f8cff, 1.1);
+    rim.position.set(40, 22, -30);
     this.scene.add(rim);
 
+    const w = container.clientWidth;
+    const h = container.clientHeight;
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.rig.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(container.clientWidth, container.clientHeight), 0.85, 0.55, 0.72);
+    // Ground-truth ambient occlusion grounds every structure and enemy in the scene.
+    this.gtao = new GTAOPass(this.scene, this.rig.camera, w / 2, h / 2);
+    // AO is computed at half resolution: a quarter of the pixels, visually indistinguishable here.
+    const gtaoSetSize = this.gtao.setSize.bind(this.gtao);
+    this.gtao.setSize = (sw: number, sh: number) => gtaoSetSize(Math.max(1, Math.floor(sw / 2)), Math.max(1, Math.floor(sh / 2)));
+    this.gtao.blendIntensity = 0.85;
+    this.gtao.updateGtaoMaterial({ radius: 1.6, distanceExponent: 1.5, thickness: 2, scale: 1.2, samples: 12 });
+    this.composer.addPass(this.gtao);
+    // AO must only see solid geometry: hide sprites, overlays and additive effects while it samples.
+    const gtaoRender = this.gtao.render.bind(this.gtao);
+    this.gtao.render = (...args: Parameters<GTAOPass['render']>) => {
+      const hidden: THREE.Object3D[] = [];
+      for (const o of this.aoExcluded()) if (o.visible) {
+        o.visible = false;
+        hidden.push(o);
+      }
+      gtaoRender(...args);
+      for (const o of hidden) o.visible = true;
+    };
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.7, 0.5, 0.82);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
+    this.smaa = new SMAAPass();
+    this.composer.addPass(this.smaa);
 
     this.scene.add(this.board, this.dynamic, this.effects.group);
     this.buildCity();
@@ -140,9 +221,24 @@ export class GameRenderer {
     window.addEventListener('resize', () => this.resize());
   }
 
+  private *aoExcluded(): Iterable<THREE.Object3D> {
+    yield this.effects.group;
+    yield* [this.hpBg, this.hpFill, this.shieldFill, this.fields, this.links, this.packets, this.flow, this.bossMarkers];
+    yield* [this.hoverTile, this.ringWeapon, this.ringSensor, this.ringComm, this.previewLinks, this.selectMarker];
+    for (const tv of this.towers.values()) {
+      yield tv.upgradeHint;
+      yield tv.commRing;
+      if (tv.bubble) yield tv.bubble;
+    }
+    if (this.preview) yield this.preview.model.root;
+  }
+
   applyQuality(q: Quality): void {
     this.useBloom = q !== 'low';
+    this.gtao.enabled = q === 'high';
+    this.smaa.enabled = q !== 'low';
     this.renderer.shadowMap.enabled = q !== 'low';
+    this.renderer.shadowMap.needsUpdate = true;
     this.sun.castShadow = q !== 'low';
     const size = q === 'high' ? 2048 : 1024;
     if (this.sun.shadow.mapSize.x !== size) {
@@ -150,7 +246,7 @@ export class GameRenderer {
       this.sun.shadow.map?.dispose();
       this.sun.shadow.map = null;
     }
-    this.renderer.setPixelRatio(q === 'high' ? Math.min(window.devicePixelRatio, 2) : q === 'medium' ? Math.min(window.devicePixelRatio, 1.5) : 1);
+    this.renderer.setPixelRatio(q === 'high' ? Math.min(window.devicePixelRatio, 1.5) : 1);
     this.resize();
     this.scene.traverse((o) => {
       const m = (o as THREE.Mesh).material as THREE.Material | undefined;
@@ -191,7 +287,7 @@ export class GameRenderer {
   private buildCity(): void {
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(400, 400),
-      new THREE.MeshStandardMaterial({ color: 0x0b0e15, roughness: 0.95, metalness: 0.1 }),
+      new THREE.MeshStandardMaterial({ color: 0x10141c, roughness: 0.9, metalness: 0.1 }),
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.05;
@@ -200,7 +296,7 @@ export class GameRenderer {
     // Megacity skyline surrounding the installation.
     const win = windowTexture();
     const geo = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
-    const mat = new THREE.MeshStandardMaterial({ color: 0x151a26, roughness: 0.7, metalness: 0.4, emissive: 0xffffff, emissiveMap: win, emissiveIntensity: 0.9 });
+    const mat = new THREE.MeshStandardMaterial({ color: 0x1d2433, roughness: 0.35, metalness: 0.7, emissive: 0xffffff, emissiveMap: win, emissiveIntensity: 1.1 });
     const count = 420;
     const city = new THREE.InstancedMesh(geo, mat, count);
     let seed = 11;
@@ -236,13 +332,19 @@ export class GameRenderer {
     for (const kind of ENEMY_ORDER) {
       const def = ENEMIES[kind];
       const g = enemyGeometry(kind);
-      const body = new THREE.InstancedMesh(g.body, metal(0x2b2f38, 0.5, 0.7), MAX_PER_KIND);
-      const gl = new THREE.InstancedMesh(g.glow, glow(def.color, 2.6), MAX_PER_KIND);
+      // Hull tint and accent colour are per-instance so bosses can carry their own livery.
+      const bodyMat = hull(0xffffff, 0.75, 0.45).clone();
+      const body = new THREE.InstancedMesh(g.body, bodyMat, MAX_PER_KIND);
+      body.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PER_KIND * 3), 3);
+      const gl = new THREE.InstancedMesh(g.glow, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), MAX_PER_KIND);
+      gl.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PER_KIND * 3), 3);
       body.castShadow = true;
+      body.receiveShadow = true;
       body.count = gl.count = 0;
       body.frustumCulled = gl.frustumCulled = false;
       const layer: EnemyLayer = { body, glow: gl, hover: g.hover };
-      if (def.cloaked) {
+      void def;
+      {
         layer.cloak = new THREE.InstancedMesh(
           g.body,
           new THREE.MeshStandardMaterial({ color: 0x9ffcff, transparent: true, opacity: 0.12, roughness: 0.1, metalness: 1, depthWrite: false }),
@@ -332,6 +434,16 @@ export class GameRenderer {
     );
     this.selectMarker.position.y = 0.08;
     this.scene.add(this.selectMarker);
+    // Pulsing ground sigils beneath bosses.
+    this.bossMarkers = new THREE.InstancedMesh(
+      new THREE.RingGeometry(0.8, 1, 6, 1).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }),
+      32,
+    );
+    this.bossMarkers.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(32 * 3), 3);
+    this.bossMarkers.count = 0;
+    this.bossMarkers.frustumCulled = false;
+    this.scene.add(this.bossMarkers);
   }
 
   /** Builds the board for a new world (called on every new game). */
@@ -349,16 +461,27 @@ export class GameRenderer {
 
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(W, H),
-      new THREE.MeshStandardMaterial({ map: battlefieldTexture(grid, world.roads), roughness: 0.85, metalness: 0.25 }),
+      (() => {
+        const maps = battlefieldMaps(grid, world.roads);
+        return new THREE.MeshStandardMaterial({
+          map: maps.map,
+          normalMap: maps.normalMap,
+          roughnessMap: maps.roughnessMap,
+          normalScale: new THREE.Vector2(1.2, 1.2),
+          roughness: 1,
+          metalness: 0.15,
+          envMapIntensity: 1.4,
+        });
+      })(),
     );
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     this.board.add(floor);
     // Perimeter wall with neon strip.
-    const wallMat = metal(0x2a2f3a, 0.6, 0.5);
+    const wallMat = hull(0x4a505c, 0.6, 0.55);
     const strip = glow(0x35e0ff, 1.2);
     const wall = (x: number, z: number, w: number, d: number) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.8, d), wallMat);
+      const m = new THREE.Mesh(new RoundedBoxGeometry(w, 0.8, d, 2, 0.12), wallMat);
       m.position.set(x, 0.4, z);
       m.castShadow = m.receiveShadow = true;
       this.board.add(m);
@@ -405,10 +528,10 @@ export class GameRenderer {
       this.board.add(g);
     }
     // Blocked terrain: research blocks, containers and bunkers.
-    const blockMat = metal(0x30353f, 0.7, 0.4);
+    const blockMat = hull(0x3a404c, 0.7, 0.45);
     const winTex = windowTexture();
     winTex.repeat.set(0.5, 0.35);
-    const labMat = new THREE.MeshStandardMaterial({ color: 0x3a404c, emissive: 0xffffff, emissiveMap: winTex, emissiveIntensity: 0.35, roughness: 0.6, metalness: 0.4 });
+    const labMat = new THREE.MeshStandardMaterial({ color: 0x4a5262, emissive: 0xffffff, emissiveMap: winTex, emissiveIntensity: 0.45, roughness: 0.3, metalness: 0.6 });
     const pipeMat = metal(0x59606c, 0.4, 0.8);
     let seed = 5;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -419,24 +542,24 @@ export class GameRenderer {
         const r = rnd();
         if (r < 0.55) {
           const h = 1.5 + rnd() * 3.5;
-          const m = new THREE.Mesh(new THREE.BoxGeometry(TILE * 0.92, h, TILE * 0.92), labMat);
+          const m = new THREE.Mesh(new RoundedBoxGeometry(TILE * 0.92, h, TILE * 0.92, 2, 0.1), labMat);
           m.position.set(p.x, h / 2, p.z);
           m.castShadow = m.receiveShadow = true;
           this.board.add(m);
-          const roof = new THREE.Mesh(new THREE.BoxGeometry(TILE * 0.5, 0.3, TILE * 0.4), blockMat);
+          const roof = new THREE.Mesh(new RoundedBoxGeometry(TILE * 0.5, 0.3, TILE * 0.4, 2, 0.06), blockMat);
           roof.position.set(p.x, h + 0.15, p.z);
           roof.castShadow = true;
           this.board.add(roof);
         } else if (r < 0.8) {
           for (let i = 0; i < 2; i++) {
-            const c = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.75, 0.8), metal([0x7a3b2a, 0x2a4f7a, 0x5a6a2a][Math.floor(rnd() * 3)]!, 0.7, 0.4));
+            const c = new THREE.Mesh(new RoundedBoxGeometry(1.7, 0.75, 0.8, 2, 0.05), hull([0x8a3b2a, 0x2a5f8a, 0x5a7a2a][Math.floor(rnd() * 3)]!, 0.5, 0.6));
             c.position.set(p.x, 0.375 + i * 0.75, p.z + (i ? 0.1 : -0.1));
             c.rotation.y = rnd() * 0.3;
             c.castShadow = c.receiveShadow = true;
             this.board.add(c);
           }
         } else {
-          const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 1.8, 16), pipeMat);
+          const tank = new THREE.Mesh(new THREE.CapsuleGeometry(0.72, 0.6, 6, 20), pipeMat);
           tank.position.set(p.x, 0.9, p.z);
           tank.castShadow = true;
           this.board.add(tank);
@@ -461,6 +584,7 @@ export class GameRenderer {
         this.board.add(bulb);
       }
     }
+    this.mergeStatic(this.board);
     // Command core.
     this.core = buildCoreModel();
     this.toWorld(world.core.x, world.core.y, 0, this.core.root.position);
@@ -479,6 +603,40 @@ export class GameRenderer {
     this.clearPreview();
   }
 
+  /**
+   * Bakes static scenery into one mesh per material: hundreds of props become a handful of draw
+   * calls, which matters twice over because the shadow pass draws them again.
+   */
+  private mergeStatic(group: THREE.Group): void {
+    group.updateMatrixWorld(true);
+    const byMat = new Map<THREE.Material, { geos: THREE.BufferGeometry[]; cast: boolean }>();
+    const remove: THREE.Object3D[] = [];
+    for (const child of group.children) {
+      const m = child as THREE.Mesh;
+      if (!m.isMesh || Array.isArray(m.material)) continue;
+      const mat = m.material as THREE.Material;
+      if (mat.transparent) continue;
+      let g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+      for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+      if (!g.attributes.uv) continue;
+      g = g.applyMatrix4(m.matrixWorld);
+      const entry = byMat.get(mat) ?? { geos: [], cast: false };
+      entry.geos.push(g);
+      entry.cast ||= m.castShadow;
+      byMat.set(mat, entry);
+      remove.push(m);
+    }
+    for (const o of remove) group.remove(o);
+    for (const [mat, { geos, cast }] of byMat) {
+      const merged = mergeGeometries(geos);
+      if (!merged) continue;
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.castShadow = cast;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+    }
+  }
+
   // ------------------------------------------------------------------ events
 
   handleEvents(events: GameEvent[]): void {
@@ -493,10 +651,26 @@ export class GameRenderer {
           break;
         case 'kill': {
           const def = ENEMIES[e.enemy];
-          this.effects.explosion(this.toWorld(e.x, e.y, 0.6, v), def.kind === 'overmind' ? 6 : 0.6 + def.radius * 1.6, def.color);
-          if (def.kind === 'overmind') this.rig.shake = 2;
+          const big = e.boss || def.kind === 'overmind';
+          this.effects.explosion(this.toWorld(e.x, e.y, 0.6, v), big ? 5 : 0.6 + def.radius * 1.6, big ? 0xffb040 : def.color);
+          if (e.reward > 0) this.effects.popup(this.toWorld(e.x, e.y, big ? 3 : 1.6, v), `+${e.reward}`, '#ffd84d', big ? 1.8 : 0.75, big ? 2 : 1);
+          if (big) {
+            this.rig.shake = 2;
+            this.effects.shockwave(this.toWorld(e.x, e.y, 0, v), 12, 0xffb040, 0.9);
+          }
           break;
         }
+        case 'bossSpawn':
+          this.rig.shake = Math.max(this.rig.shake, 0.8);
+          break;
+        case 'emp':
+          this.effects.shockwave(this.toWorld(e.x, e.y, 0, v), e.radius * TILE, 0x7df9ff, 0.6);
+          this.effects.ring(this.toWorld(e.x, e.y, 0, v), e.radius * TILE, 0xffffff, 0.4);
+          this.effects.sparks(this.toWorld(e.x, e.y, 1, v), 40, 0x7df9ff, 8);
+          break;
+        case 'earlyCall':
+          this.effects.popup(this.toWorld(this.world.core.x, this.world.core.y, 6, v), `+${e.bonus} EARLY`, '#7df9ff', 1.6, 1.8);
+          break;
         case 'pulse':
           this.effects.ring(this.toWorld(e.x, e.y, 0, v), e.radius * TILE, 0xb066ff, 0.55);
           break;
@@ -519,13 +693,22 @@ export class GameRenderer {
         }
         case 'destroyed':
           this.effects.explosion(this.toWorld(e.x, e.y, 0.8, v), 3, 0xff6020);
+          this.effects.puff(this.toWorld(e.x, e.y, 0.5, v), 6, 2.2);
           this.rig.shake = Math.max(this.rig.shake, 0.6);
           break;
         case 'built':
-        case 'upgraded':
-          this.effects.ring(this.toWorld(e.x, e.y, 0, v), TILE * 1.2, TOWERS[e.kind].color, 0.7);
+          this.effects.shockwave(this.toWorld(e.x, e.y, 0, v), TILE * 1.3, TOWERS[e.kind].color, 0.6);
           this.effects.sparks(this.toWorld(e.x, e.y, 0.5, v), 20, TOWERS[e.kind].color, 4);
+          this.effects.puff(this.toWorld(e.x, e.y, 0.2, v), 4, 1);
           break;
+        case 'upgraded': {
+          const st = [...this.world.structures.values()].find((s) => s.x === e.x && s.y === e.y);
+          const tier = st?.level ?? 1;
+          this.effects.upgradeBeam(this.toWorld(e.x, e.y, 0, v), TOWERS[e.kind].color, tier);
+          this.effects.popup(this.toWorld(e.x, e.y, 3.2, v), `TIER ${tier}`, tier >= 3 ? '#ffd36b' : '#ffffff', 1.1, 1.6);
+          this.rig.shake = Math.max(this.rig.shake, 0.25);
+          break;
+        }
         case 'sold':
           this.effects.ring(this.toWorld(e.x, e.y, 0, v), TILE, 0xffffff, 0.5);
           break;
@@ -560,6 +743,12 @@ export class GameRenderer {
     this.core.beacon.emissiveIntensity = 2 + Math.sin(this.time * (integrity > 0.25 ? 3 : 10)) * 1.2;
     this.effects.update(dt);
     this.rig.update(dt);
+    // Shadows refresh at ~20 Hz; motion at this camera distance hides the difference.
+    this.shadowClock += dt;
+    if (this.shadowClock >= 0.05) {
+      this.shadowClock = 0;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
     if (this.useBloom) this.composer.render(dt);
     else this.renderer.render(this.scene, this.rig.camera);
   }
@@ -585,7 +774,13 @@ export class GameRenderer {
         m.head.rotation.y += d * Math.min(1, 0.25 * (s.kind === 'sentinel' ? 2 : 1));
       }
       const active = s.efficiency > 0.45;
-      for (const sp of m.spinners) sp.rotation.y += (s.kind === 'overwatch' ? 0.03 : s.kind === 'fabricator' ? 0.02 : 0.05) * (active ? 1 : 0.2);
+      const stunned = s.stun > 0;
+      for (const sp of m.spinners) sp.rotation.y += (s.kind === 'overwatch' ? 0.03 : s.kind === 'fabricator' ? 0.02 : 0.05) * (active && !stunned ? 1 : 0.2);
+      if (m.rotor) m.rotor.rotation.x += s.targetId >= 0 && !stunned ? 0.6 : 0.02;
+      if (stunned && Math.random() < 0.08) this.effects.sparks(this.toWorld(s.x, s.y, 1.2), 3, 0x7df9ff, 3);
+      const hint = this.upgradeAffordable(s);
+      tv.upgradeHint.visible = hint;
+      if (hint) tv.upgradeHint.position.y = 2.6 + (s.kind === 'overwatch' ? 1.6 : 0) + Math.sin(this.time * 4 + s.id) * 0.15;
       if (m.recoil) {
         tv.recoilT = Math.max(0, tv.recoilT - 1 / 60);
         m.recoil.position.x = -tv.recoilT * (s.kind === 'longshot' ? 2.2 : 1.2);
@@ -594,6 +789,7 @@ export class GameRenderer {
       const trim = m.accents[0]!;
       const base = TOWERS[s.kind].color;
       if (s.hitFlash > 0) trim.emissive.setHex(0xff2020);
+      else if (stunned) trim.emissive.setHex(Math.sin(this.time * 30) > 0 ? 0x7df9ff : 0x001018);
       else if (s.jammed) trim.emissive.setHex(Math.sin(this.time * 20) > 0 ? 0xb040ff : 0x200030);
       else if (!s.coreLinked) trim.emissive.setHex(s.uplink ? 0x4d8bff : 0xff8c1a);
       else trim.emissive.setHex(base);
@@ -603,29 +799,33 @@ export class GameRenderer {
       if (tv.bubble) {
         const k = s.stats.shieldCapacity > 0 ? s.shieldPool / s.stats.shieldCapacity : 0;
         tv.bubble.scale.setScalar(s.stats.shieldRadius * TILE);
-        (tv.bubble.material as THREE.MeshStandardMaterial).opacity = 0.04 + 0.1 * k + (s.hitFlash > 0 ? 0.15 : 0);
+        const u = (tv.bubble.material as THREE.ShaderMaterial).uniforms;
+        u.strength!.value = 0.35 + 0.65 * k + (s.hitFlash > 0 ? 0.8 : 0);
+        u.time!.value = this.time;
         tv.bubble.visible = k > 0.02;
       }
     }
   }
 
   private createTowerView(s: Structure): TowerView {
-    const model = buildTowerModel(s.kind);
+    const model = buildTowerModel(s.kind, s.level);
     this.toWorld(s.x, s.y, 0, model.root.position);
     model.head.rotation.y = -s.aim;
     const pips = new THREE.Group();
     model.root.add(pips);
+    const upgradeHint = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.hintTex, transparent: true, depthTest: false, depthWrite: false }));
+    upgradeHint.scale.set(1.5, 0.56, 1);
+    upgradeHint.renderOrder = 15;
+    upgradeHint.visible = false;
+    model.root.add(upgradeHint);
     const commRing = new THREE.LineLoop(circle(), new THREE.LineBasicMaterial({ color: 0x4d8bff, transparent: true, opacity: 0.35 }));
     commRing.position.y = 0.1;
     commRing.scale.setScalar(s.stats.commRange * TILE);
     commRing.visible = false;
     model.root.add(commRing);
-    const tv: TowerView = { model, level: 0, pips, commRing, recoilT: 0 };
+    const tv: TowerView = { model, level: s.level, pips, commRing, recoilT: 0, upgradeHint };
     if (s.kind === 'bastion') {
-      tv.bubble = new THREE.Mesh(
-        new THREE.SphereGeometry(1, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2),
-        new THREE.MeshStandardMaterial({ color: 0x3dffd2, emissive: 0x3dffd2, emissiveIntensity: 0.6, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide }),
-      );
+      tv.bubble = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2), shieldMaterial());
       model.root.add(tv.bubble);
     }
     this.dynamic.add(model.root);
@@ -633,16 +833,25 @@ export class GameRenderer {
     return tv;
   }
 
+  /** Swaps in the upgraded model: each tier adds armour, weapons and trim, and scales the turret up. */
   private setLevel(tv: TowerView, s: Structure): void {
     tv.level = s.level;
+    const old = tv.model;
+    const next = buildTowerModel(s.kind, s.level);
+    next.root.position.copy(old.root.position);
+    next.head.rotation.y = old.head.rotation.y;
+    for (const child of [tv.pips, tv.commRing, tv.upgradeHint, ...(tv.bubble ? [tv.bubble] : [])]) next.root.add(child);
+    this.dynamic.remove(old.root);
+    this.dynamic.add(next.root);
+    tv.model = next;
     tv.pips.clear();
-    const mat = glow(0xffe14d, 2.5);
+    const mat = glow(s.level >= 3 ? 0xffd36b : 0xffe14d, 2.5);
     for (let i = 0; i < s.level; i++) {
-      const pip = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.1), mat);
-      pip.position.set(-0.55 + i * 0.28, 0.28, 0.72);
+      const pip = new THREE.Mesh(new THREE.OctahedronGeometry(0.1), mat);
+      pip.position.set(-0.3 + i * 0.3, 0.3, 0.95);
       tv.pips.add(pip);
     }
-    tv.model.head.scale.setScalar(1 + s.level * 0.07);
+    next.head.scale.setScalar(1 + s.level * 0.08);
     tv.commRing.scale.setScalar(s.stats.commRange * TILE);
   }
 
@@ -654,6 +863,7 @@ export class GameRenderer {
       if (l.cloak) l.cloak.count = 0;
     }
     let bars = 0;
+    let nm = 0;
     const camQ = this.rig.camera.quaternion;
     const pos = new THREE.Vector3();
     for (const e of this.world.enemies) {
@@ -663,14 +873,27 @@ export class GameRenderer {
       const bob = layer.hover > 0 ? layer.hover + Math.sin(this.time * 3 + e.phase) * 0.15 : Math.abs(Math.sin(this.time * 9 + e.phase)) * 0.05;
       this.toWorld(x, y, bob, pos);
       _q.setFromAxisAngle(UP, -e.heading);
-      const sc = e.kind === 'overmind' ? 1.6 : ENEMY_SCALE;
+      const sc = (e.kind === 'overmind' ? 1.6 : ENEMY_SCALE) * e.scale;
       _m.compose(pos, _q, _s.set(sc, sc, sc));
+      const accent = e.boss ? e.boss.color : e.def.color;
       if (e.revealed) {
         const i = counts.get(e.kind) ?? 0;
         if (i >= MAX_PER_KIND) continue;
         layer.body.setMatrixAt(i, _m);
         layer.glow.setMatrixAt(i, _m);
+        // Bosses wear a darker, accent-tinted hull; hasted bosses glow hotter.
+        if (e.boss) _c.setHex(accent).lerp(_tmpC.setHex(0x2a2d33), 0.55);
+        else _c.setHex(0x8a909c);
+        layer.body.setColorAt(i, _c);
+        const hot = e.hasteTimer > 0 ? 6 : 3;
+        layer.glow.setColorAt(i, _c.setHex(accent).multiplyScalar(hot));
         counts.set(e.kind, i + 1);
+        if (e.boss && nm < 32) {
+          this.toWorld(x, y, 0.07, _p);
+          _m.compose(_p, _q.setFromAxisAngle(UP, this.time * 1.5), _s.setScalar(e.def.radius * TILE * 2.4 * (1 + Math.sin(this.time * 5) * 0.06)));
+          this.bossMarkers.setMatrixAt(nm, _m);
+          this.bossMarkers.setColorAt(nm++, _c.setHex(accent).multiplyScalar(2));
+        }
       } else if (layer.cloak) {
         const i = cloakCounts.get(e.kind) ?? 0;
         layer.cloak.setMatrixAt(i, _m);
@@ -680,10 +903,11 @@ export class GameRenderer {
       // Health / shield bars for damaged contacts.
       const hpK = Math.max(0, e.hp / e.maxHp);
       const shK = e.maxShield > 0 ? e.shield / e.maxShield : 0;
-      if ((hpK < 0.999 || (e.maxShield > 0 && shK < 0.999) || e.kind === 'overmind') && bars < 600) {
-        const wBar = e.kind === 'overmind' ? 3.4 : 0.6 + e.def.radius * 1.2;
-        const hBar = e.kind === 'overmind' ? 0.18 : 0.09;
-        const top = (layer.hover || 0) + 0.8 + e.def.radius * 3.6;
+      const big = !!e.boss;
+      if ((hpK < 0.999 || (e.maxShield > 0 && shK < 0.999) || big) && bars < 600) {
+        const wBar = big ? 3.4 : 0.6 + e.def.radius * 1.2;
+        const hBar = big ? 0.18 : 0.09;
+        const top = (layer.hover || 0) + 0.8 + e.def.radius * (big ? 2.6 : 3.6);
         _p.set(pos.x, top, pos.z);
         _m.compose(_p, camQ, _s.set(wBar + 0.06, hBar + 0.05, 1));
         this.hpBg.setMatrixAt(bars, _m);
@@ -711,6 +935,13 @@ export class GameRenderer {
         l.cloak.instanceMatrix.needsUpdate = true;
       }
     }
+    for (const [, l] of this.enemyLayers) {
+      if (l.body.instanceColor) l.body.instanceColor.needsUpdate = true;
+      if (l.glow.instanceColor) l.glow.instanceColor.needsUpdate = true;
+    }
+    this.bossMarkers.count = nm;
+    this.bossMarkers.instanceMatrix.needsUpdate = true;
+    if (this.bossMarkers.instanceColor) this.bossMarkers.instanceColor.needsUpdate = true;
     for (const m of [this.hpBg, this.hpFill, this.shieldFill]) {
       m.count = bars;
       m.instanceMatrix.needsUpdate = true;

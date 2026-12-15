@@ -203,3 +203,23 @@ select { background: var(--bg-solid); color: var(--text); border: 1px solid var(
   #netpanel { height: 210px; }
   #netpanel canvas { height: 120px; }
 }
+
+/* --- Wave bosses, early call, tier badges --- */
+.bossbox {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--bc);
+  border-left: 4px solid var(--bc);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--bc) 22%, transparent), transparent);
+  font-size: 12px;
+  line-height: 1.4;
+  color: #d8dde8;
+}
+.bossbox b { display: block; color: var(--bc); letter-spacing: 0.08em; font-size: 13px; }
+.bossbox span { display: block; font-size: 11px; opacity: 0.75; margin-bottom: 3px; text-transform: uppercase; letter-spacing: 0.1em; }
+#launch.early { background: linear-gradient(90deg, #0a7d8c, #13b0c4); border-color: #7df9ff; animation: earlyPulse 1.4s ease-in-out infinite; }
+#launch small { font-size: 11px; opacity: 0.9; margin-left: 4px; color: #ffe14d; }
+@keyframes earlyPulse { 0%, 100% { box-shadow: 0 0 0 rgba(125, 249, 255, 0); } 50% { box-shadow: 0 0 16px rgba(125, 249, 255, 0.6); } }
+.tag.gold { color: #ffd36b; border-color: #ffd36b; background: rgba(255, 211, 107, 0.12); }
+.res.bump b { animation: creditBump 0.35s ease-out; }
+@keyframes creditBump { 0% { color: #ffe14d; transform: scale(1.25); } 100% { transform: scale(1); } }

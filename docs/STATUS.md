@@ -17,9 +17,9 @@
 
 - [x] One complete battlefield (Meridian Research Annex, 26×18, two gates, merging roads)
 - [x] Fifteen waves with briefings
-- [x] Eight structures, each with two upgrades, a distinct model, a role and a weakness
-- [x] Nine enemy types covering all spec archetypes, including the Overmind boss
-- [x] Three difficulty levels (Cadet, Operator, Architect)
+- [x] Eight structures, each with three upgrade tiers that visibly change the model, a distinct model, a role and a weakness
+- [x] Nine enemy types covering all spec archetypes, plus a unique boss closing every wave (15 bosses, Overmind last)
+- [x] Three difficulty levels (Easy, Medium, Hard)
 - [x] Network disruption (destroyed relays, jammers, severers) and recovery (reconnection, queued directives)
 - [x] Victory and defeat conditions with end screens and recorded progress
 - [x] Saved settings (quality, volumes, mute, edge pan, route overlay, tutorial flag)
@@ -31,9 +31,9 @@
 
 | Difficulty | Bot result |
 | --- | --- |
-| Cadet | Victory, no breaches |
-| Operator | Survives waves 1–14, falls to the Overmind |
-| Architect | Falls around wave 10 |
+| Easy | Victory, no breaches |
+| Medium | Falls around wave 14 |
+| Hard | Falls around wave 8 |
 
 The bot uses a fixed build order and never reacts to adaptation. A human who adapts (Blackouts against shields, redundant relays against Ghosts, a Bastion near siege lanes) should do much better. This is the intended difficulty curve.
 
@@ -54,3 +54,12 @@ The bot uses a fixed build order and never reacts to adaptation. A human who ada
 - Audio is synthesized, with no music tracks.
 - Saves cover settings and progression only. A battle in progress isn't saved.
 - The production bundle is about 710 kB (190 kB gzipped). Three.js isn't code-split.
+
+## Update: bosses, early calls, tiers, visuals
+
+- [x] Unique boss per wave (`src/data/bosses.ts`), with abilities interpreted by `World.updateBoss`
+- [x] Call Next Wave early once the current wave has deployed, for a credit bonus
+- [x] Floating credit popups on every kill, plus a credit counter bump
+- [x] Third upgrade tier for every structure; tiered models; upgrade light-column effect; affordable-upgrade chevrons
+- [x] Realism pass: PBR floor and hull maps, RoomEnvironment IBL, half-resolution GTAO (High), SMAA, bevelled geometry, fresnel shield dome
+- [x] Performance: static scenery and tower parts merged per material, shadows refreshed at 20 Hz, 60 fps cap, adaptive quality, Medium default

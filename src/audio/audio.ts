@@ -7,6 +7,7 @@ export type Sfx =
   | 'pulse'
   | 'kill'
   | 'build'
+  | 'upgrade'
   | 'sell'
   | 'destroyed'
   | 'alarm'
@@ -160,6 +161,11 @@ export class AudioSystem {
         this.tone(660, 0.09, 'triangle', 0.12, undefined, 0.08);
         this.tone(880, 0.14, 'triangle', 0.12, undefined, 0.16);
         break;
+      case 'upgrade':
+        this.tone(220, 0.6, 'sawtooth', 0.05, 880);
+        [523, 784, 1046, 1568].forEach((f, i) => this.tone(f, 0.22, 'triangle', 0.1, undefined, 0.1 + i * 0.07));
+        this.burst(0.5, 0.12, 4000, 'highpass');
+        break;
       case 'sell':
         this.tone(660, 0.1, 'triangle', 0.1, 330);
         break;
@@ -216,11 +222,22 @@ export class AudioSystem {
           this.play('pulse');
           break;
         case 'kill':
-          this.play(e.enemy === 'overmind' ? 'destroyed' : 'kill');
+          this.play(e.boss ? 'destroyed' : 'kill');
           break;
         case 'built':
-        case 'upgraded':
           this.play('build');
+          break;
+        case 'upgraded':
+          this.play('upgrade');
+          break;
+        case 'bossSpawn':
+          this.play('alarm');
+          break;
+        case 'emp':
+          this.play('linkLost');
+          break;
+        case 'earlyCall':
+          this.play('waveClear');
           break;
         case 'sold':
           this.play('sell');
