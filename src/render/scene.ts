@@ -144,6 +144,7 @@ export class GameRenderer {
   private gtao: GTAOPass;
   private smaa: SMAAPass;
   private bossMarkers!: THREE.InstancedMesh;
+  private enemyRings!: THREE.InstancedMesh;
   private hintTex = textTexture('\u25B2', '#ffe14d', 72);
   private lowPowerTex = textTexture('LOW POWER', '#ff5a3c', 36);
   private batteryTex = textTexture('BATTERY', '#ffb030', 36);
@@ -228,7 +229,7 @@ export class GameRenderer {
 
   private *aoExcluded(): Iterable<THREE.Object3D> {
     yield this.effects.group;
-    yield* [this.hpBg, this.hpFill, this.shieldFill, this.fields, this.links, this.packets, this.flow, this.bossMarkers, this.powerDiscs];
+    yield* [this.hpBg, this.hpFill, this.shieldFill, this.fields, this.links, this.packets, this.flow, this.bossMarkers, this.enemyRings, this.powerDiscs];
     yield* [this.hoverTile, this.ringWeapon, this.ringSensor, this.ringComm, this.previewLinks, this.selectMarker];
     for (const tv of this.towers.values()) {
       yield tv.upgradeHint;
@@ -447,6 +448,17 @@ export class GameRenderer {
       32,
     );
     this.bossMarkers.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(32 * 3), 3);
+    // A glowing ground ring in each enemy's colour so contacts read against dark asphalt.
+    this.enemyRings = new THREE.InstancedMesh(
+      new THREE.RingGeometry(0.62, 1, 24, 1).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }),
+      600,
+    );
+    this.enemyRings.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(600 * 3), 3);
+    this.enemyRings.count = 0;
+    this.enemyRings.frustumCulled = false;
+    this.enemyRings.renderOrder = 1;
+    this.scene.add(this.enemyRings);
     // Network view power overlay: a disc under every structure, coloured by its sector's power state.
     this.powerDiscs = new THREE.InstancedMesh(
       new THREE.RingGeometry(0.55, 0.95, 32).rotateX(-Math.PI / 2),
@@ -905,6 +917,7 @@ export class GameRenderer {
     }
     let bars = 0;
     let nm = 0;
+    let nr = 0;
     const camQ = this.rig.camera.quaternion;
     const pos = new THREE.Vector3();
     for (const e of this.world.enemies) {
@@ -914,7 +927,9 @@ export class GameRenderer {
       const bob = layer.hover > 0 ? layer.hover + Math.sin(this.time * 3 + e.phase) * 0.15 : Math.abs(Math.sin(this.time * 9 + e.phase)) * 0.05;
       this.toWorld(x, y, bob, pos);
       _q.setFromAxisAngle(UP, -e.heading);
-      const sc = (e.kind === 'overmind' ? 1.6 : ENEMY_SCALE) * e.scale;
+      // Small chassis get a size boost so they stay readable at strategy zoom.
+      const small = 1 + Math.max(0, 0.32 - e.def.radius) * 2;
+      const sc = (e.kind === 'overmind' ? 1.6 : ENEMY_SCALE * small) * e.scale;
       _m.compose(pos, _q, _s.set(sc, sc, sc));
       const accent = e.boss ? e.boss.color : e.def.color;
       if (e.revealed) {
@@ -924,11 +939,17 @@ export class GameRenderer {
         layer.glow.setMatrixAt(i, _m);
         // Bosses wear a darker, accent-tinted hull; hasted bosses glow hotter.
         if (e.boss) _c.setHex(accent).lerp(_tmpC.setHex(0x2a2d33), 0.55);
-        else _c.setHex(0x8a909c);
+        else _c.setHex(0xb4bac4).lerp(_tmpC.setHex(accent), 0.42);
         layer.body.setColorAt(i, _c);
         const hot = e.hasteTimer > 0 ? 6 : 3;
         layer.glow.setColorAt(i, _c.setHex(accent).multiplyScalar(hot));
         counts.set(e.kind, i + 1);
+        if (!e.boss && nr < 600) {
+          this.toWorld(x, y, 0.06, _p);
+          _m.compose(_p, _q.identity(), _s.setScalar(Math.max(0.34, e.def.radius * TILE * 1.9) * e.scale));
+          this.enemyRings.setMatrixAt(nr, _m);
+          this.enemyRings.setColorAt(nr++, _c.setHex(accent).multiplyScalar(1.6));
+        }
         if (e.boss && nm < 32) {
           this.toWorld(x, y, 0.07, _p);
           _m.compose(_p, _q.setFromAxisAngle(UP, this.time * 1.5), _s.setScalar(e.def.radius * TILE * 2.4 * (1 + Math.sin(this.time * 5) * 0.06)));
@@ -983,6 +1004,9 @@ export class GameRenderer {
     this.bossMarkers.count = nm;
     this.bossMarkers.instanceMatrix.needsUpdate = true;
     if (this.bossMarkers.instanceColor) this.bossMarkers.instanceColor.needsUpdate = true;
+    this.enemyRings.count = nr;
+    this.enemyRings.instanceMatrix.needsUpdate = true;
+    if (this.enemyRings.instanceColor) this.enemyRings.instanceColor.needsUpdate = true;
     for (const m of [this.hpBg, this.hpFill, this.shieldFill]) {
       m.count = bars;
       m.instanceMatrix.needsUpdate = true;
