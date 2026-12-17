@@ -4,9 +4,10 @@ import { CORE_STATS, TOWERS, TOWER_ORDER } from '../data/towers';
 import type { Settings, Progress } from '../persistence/storage';
 import type { GameEvent, Structure } from '../sim/entities';
 import { sellValue } from '../sim/economy';
+import { powerEfficiency } from '../sim/network';
 import { ADVANCED_DIRECTIVES, DIRECTIVE_HELP, DIRECTIVE_LABELS } from '../sim/targeting';
 import type { Difficulty, Directive, TowerKind } from '../sim/types';
-import { CORE_ID, type World } from '../sim/world';
+import { CORE_ID, earlyCallBonus, type World } from '../sim/world';
 
 export interface UiActions {
   selectBuild(kind: TowerKind | null): void;
@@ -193,6 +194,8 @@ export class Hud {
     rows.push(`Comms ${s.commRange}`);
     if (s.power) rows.push(`Power draw ${s.power}`);
     if (s.powerSupply) rows.push(`Power supply +${s.powerSupply}`);
+    const projected = this.projectPower(s.power, s.powerSupply);
+    if (projected) rows.push(projected);
     if (s.shieldCapacity) rows.push(`Shield ${s.shieldCapacity} (+${s.shieldRegen}/s), radius ${s.shieldRadius}`);
     if (s.income) rows.push(`+${s.income} cr/s, +${s.munitionsIncome} munitions/s (needs core uplink)`);
     if (s.compute) rows.push(`+${s.compute} processing`);
@@ -202,6 +205,21 @@ export class Hud {
     t.style.left = `${r.right + 10}px`;
     t.style.top = `${Math.min(window.innerHeight - 240, r.top)}px`;
     t.classList.remove('hidden');
+  }
+
+  /** "Core sector 12/14 → 16/14 (88%)" for a structure about to be built next to the core sector. */
+  private projectPower(draw: number, supply: number): string {
+    const w = this.world;
+    if (!w || (!draw && !supply)) return '';
+    const cid = w.network.componentOf.get(CORE_ID);
+    const comp = cid !== undefined ? w.network.components[cid] : undefined;
+    if (!comp) return '';
+    const d = comp.demand + draw;
+    const sp = comp.supply + supply;
+    const eff = powerEfficiency(sp, d);
+    const pct = Math.round(eff * 100);
+    const word = eff < 0.999 ? 'BROWNOUT' : eff > 1.001 ? 'overcharged' : 'nominal';
+    return `<b style="color:${eff < 0.999 ? 'var(--red)' : eff > 1.001 ? 'var(--cyan)' : 'inherit'}">If linked to the core: ${comp.demand}/${comp.supply} \u2192 ${d}/${sp} (${word}, ${pct}% speed)</b>`;
   }
 
   private buildIntel(): void {
@@ -280,6 +298,8 @@ export class Hud {
       else if (e.t === 'waveStart') this.banner(`WAVE ${e.wave + 1}`, this.world.waves[e.wave]?.name.toUpperCase() ?? '', true);
       else if (e.t === 'waveClear') this.banner('SECTOR SECURE', `WAVE ${e.wave + 1} REPELLED  +${e.bonus} CR`, false);
       else if (e.t === 'adapt') this.banner('INCURSION ADAPTING', e.report.title.toUpperCase(), true);
+      else if (e.t === 'power' && e.state === 'brownout') this.toast(`\u26A1 BROWNOUT: ${e.demand} demand / ${e.supply} supply. Build a Reactor.`);
+      else if (e.t === 'power' && e.state === 'overcharge') this.toast(`\u26A1 Overcharged: ${e.demand} demand / ${e.supply} supply.`);
       if (e.t === 'built' || e.t === 'destroyed' || e.t === 'sold' || e.t === 'upgraded' || e.t === 'directive') this.inspectKey = '';
     }
   }
@@ -308,9 +328,12 @@ export class Hud {
     if ((this.bannerTimer -= dt) <= 0) this.el.banner!.style.opacity = '0';
     if ((this.toastTimer -= dt) <= 0) this.el.toast!.style.opacity = '0';
     this.updateTopbar(view);
+    const coreCid = w.network.componentOf.get(CORE_ID);
+    const comp = coreCid !== undefined ? w.network.components[coreCid] : undefined;
     for (const [kind, c] of this.cards) {
       c.classList.toggle('on', view.buildKind === kind);
       c.classList.toggle('poor', w.credits < TOWERS[kind].cost);
+      c.classList.toggle('brown', !!comp && TOWERS[kind].base.power > 0 && comp.demand + TOWERS[kind].base.power > comp.supply);
     }
     this.slow -= dt;
     if (this.slow <= 0) {
@@ -321,6 +344,8 @@ export class Hud {
     }
     this.drawMinimap(view);
   }
+
+  private lastCredits = Infinity;
 
   private setRes(key: string, text: string, cls = '', bar?: number): void {
     const r = this.res[key]!;
@@ -337,13 +362,33 @@ export class Hud {
   private updateTopbar(view: HudView): void {
     const w = this.world;
     this.setRes('wave', `${Math.min(w.waveIndex + 1, w.waves.length)} / ${w.waves.length}`);
-    this.setRes('credits', String(Math.floor(w.credits)));
+    const cr = Math.floor(w.credits);
+    if (cr > this.lastCredits + 0.5) {
+      // Restart the bump animation whenever kills or bonuses pay out.
+      const r = this.res.credits!;
+      r.classList.remove('bump');
+      void r.offsetWidth;
+      r.classList.add('bump');
+    }
+    this.lastCredits = cr;
+    this.setRes('credits', String(cr));
     this.setRes('munitions', String(Math.floor(w.munitions)), w.munitions < 30 ? 'bad' : w.munitions < 100 ? 'warn' : '');
     const cid = w.network.componentOf.get(CORE_ID);
     const comp = cid !== undefined ? w.network.components[cid] : undefined;
     if (comp) {
       const k = comp.demand > 0 ? comp.supply / comp.demand : 2;
-      this.setRes('power', `${comp.demand}/${comp.supply}`, k < 1 ? 'bad' : k < 1.15 ? 'warn' : '', Math.min(1, k / 1.5));
+      const pct = Math.round(comp.efficiency * 100);
+      const state = comp.efficiency < 0.999 ? 'bad' : comp.efficiency > 1.001 ? 'good' : k < 1.1 ? 'warn' : '';
+      this.setRes('power', `${comp.demand}/${comp.supply} \u00B7 ${pct}%`, state, Math.min(1, k / 1.5));
+      const r = this.res.power!;
+      r.classList.toggle('brownout', comp.efficiency < 0.999);
+      r.classList.toggle('overcharge', comp.efficiency > 1.001);
+      r.title =
+        comp.efficiency < 0.999
+          ? `BROWNOUT: demand ${comp.demand} exceeds supply ${comp.supply}. Core-sector structures fire, recharge and produce at ${pct}% speed. Build or upgrade a Reactor.`
+          : comp.efficiency > 1.001
+            ? `OVERCHARGED: ${comp.supply} supply for ${comp.demand} demand. Core-sector structures run at ${pct}% speed (max 125% at 150% supply).`
+            : `Demand ${comp.demand} / supply ${comp.supply}. Surplus power overcharges structures (up to +25% at 150% supply); a deficit browns them out.`;
     }
     this.setRes('compute', `${w.computeUsed}/${w.computeCap}`, w.computeUsed > w.computeCap ? 'bad' : '');
     this.setRes('core', `${Math.ceil(w.coreHp)}/${w.coreMaxHp}`, w.coreHp / w.coreMaxHp < 0.3 ? 'bad' : '', w.coreHp / w.coreMaxHp);
@@ -359,12 +404,26 @@ export class Hud {
     const intel = w.intel;
     const key = `${intel.index}|${w.phase}|${intel.adaptation?.title ?? ''}|${intel.adaptation?.units.map((u) => u.count).join(',') ?? ''}`;
     const launch = this.el.launch as HTMLButtonElement;
-    launch.disabled = w.phase !== 'build';
+    const early = w.canCallEarly();
+    launch.disabled = w.phase !== 'build' && !early;
+    const label = w.phase === 'combat'
+      ? early
+        ? `CALL NEXT WAVE <small>+${Math.round(earlyCallBonus(w.waveIndex + 1) * w.diff.rewardMult)} cr</small>`
+        : 'WAVE DEPLOYING…'
+      : 'LAUNCH WAVE <span class="kbd">Enter</span>';
+    if (launch.innerHTML !== label) launch.innerHTML = label;
+    launch.classList.toggle('early', early);
     if (key === this.intelKey) return;
     this.intelKey = key;
     const body = this.el.intelBody!;
-    const final = intel.index >= w.waves.length;
+    const final = intel.index >= w.waves.length || w.phase === 'victory';
     body.querySelector('.wname')!.innerHTML = final ? 'All waves cleared' : `${w.phase === 'combat' ? 'Engaging' : 'Next'}: ${intel.index + 1}. ${esc(intel.name)}`;
+    if (final) {
+      body.querySelector('.brief')!.textContent = 'The Incursion is broken. Meridian holds.';
+      body.querySelector('.chips')!.innerHTML = '';
+      body.querySelector('.adaptbox')!.innerHTML = '';
+      return;
+    }
     body.querySelector('.brief')!.textContent = intel.briefing;
     body.querySelector('.chips')!.innerHTML = intel.composition
       .map((c) => {
@@ -373,9 +432,14 @@ export class Hud {
       })
       .join('');
     const a = intel.adaptation;
-    body.querySelector('.adaptbox')!.innerHTML = a
-      ? `<div class="adapt"><b>⚠ INCURSION ADAPTATION — ${esc(a.title)}</b>${esc(a.reason)}<br/>Reinforcements: ${a.units.map((u) => `+${u.count} ${ENEMIES[u.enemy].name}`).join(', ')}<em>Counter: ${esc(a.counter)}</em></div>`
-      : '';
+    const boss = intel.boss;
+    body.querySelector('.adaptbox')!.innerHTML =
+      (boss
+        ? `<div class="bossbox" style="--bc:${hex(boss.color)}"><b>☠ BOSS — ${esc(boss.name)}</b><span>${esc(boss.title)}</span>${esc(boss.description)}</div>`
+        : '') +
+      (a
+        ? `<div class="adapt"><b>⚠ INCURSION ADAPTATION — ${esc(a.title)}</b>${esc(a.reason)}<br/>Reinforcements: ${a.units.map((u) => `+${u.count} ${ENEMIES[u.enemy].name}`).join(', ')}<em>Counter: ${esc(a.counter)}</em></div>`
+        : '');
   }
 
   private structureTitle(s: Structure): string {
@@ -411,7 +475,7 @@ export class Hud {
     }
     const def = TOWERS[s.kind];
     // Volatile values (targeting text, hull, damage) are patched in place so buttons stay clickable mid-combat.
-    const key = [s.id, s.level, s.directive, s.pendingDirective, s.uplink, s.coreLinked, s.networked, s.jammed, s.efficiency.toFixed(1), s.computeOk, w.credits >= (def.upgrades[s.level]?.cost ?? Infinity), this.critDeps.get(s.id) ?? 0].join('|');
+    const key = [s.id, s.level, s.stun > 0, s.directive, s.pendingDirective, s.uplink, s.coreLinked, s.networked, s.jammed, s.efficiency.toFixed(1), s.computeOk, w.credits >= (def.upgrades[s.level]?.cost ?? Infinity), this.critDeps.get(s.id) ?? 0].join('|');
     if (key === this.inspectKey) {
       this.patchInspect(s);
       return;
@@ -419,10 +483,12 @@ export class Hud {
     this.inspectKey = key;
     const tags: string[] = [];
     tags.push(s.coreLinked ? '<span class="tag ok">Core uplink</span>' : s.uplink ? '<span class="tag ok">Overwatch command</span>' : '<span class="tag warn">Autonomous</span>');
+    if (s.stun > 0) tags.push('<span class="tag bad">EMP — offline</span>');
     if (s.networked) tags.push('<span class="tag ok">Data link</span>');
     else tags.push('<span class="tag bad">Isolated</span>');
     if (s.jammed) tags.push('<span class="tag vio">Jammed</span>');
-    if (s.efficiency < 0.99) tags.push(`<span class="tag ${s.efficiency < 0.6 ? 'bad' : 'warn'}">Power ${Math.round(s.efficiency * 100)}%</span>`);
+    if (s.stats.power > 0 && s.efficiency < 0.99) tags.push(`<span class="tag ${s.efficiency < 0.6 ? 'bad' : 'warn'}">\u26A1 Brownout ${Math.round(s.efficiency * 100)}%</span>`);
+    if (s.stats.power > 0 && s.efficiency > 1.01) tags.push(`<span class="tag over">\u26A1 Overcharged ${Math.round(s.efficiency * 100)}%</span>`);
     const dep = this.critDeps.get(s.id) ?? 0;
     if (dep > 0) tags.push(`<span class="tag ${s.id === this.critHub ? 'bad' : 'warn'}">${dep} depend on this node</span>`);
     const st = s.stats;
@@ -433,7 +499,11 @@ export class Hud {
     if (s.kind === 'hive') rows.push(['Drones / leash', `${st.drones} / ${s.networked ? st.leash : `${st.sensorRange} (no intel)`}`]);
     if (st.sensorRange) rows.push(['Sensors', `${st.sensorRange}${def.detectsCloaked ? ' + cloak detect' : ''}`]);
     rows.push(['Comms range', String(st.commRange)]);
-    if (st.power) rows.push(['Power draw', String(st.power)]);
+    if (st.power) {
+      const c = w.network.components[s.component];
+      rows.push(['Power draw', String(st.power)]);
+      if (c) rows.push(['Sector power', `${c.demand} demand / ${c.supply} supply \u2192 ${Math.round(s.efficiency * 100)}% speed`]);
+    }
     if (st.powerSupply) rows.push(['Power supply', `+${st.powerSupply}`]);
     if (st.shieldCapacity) rows.push(['Shield pool', `<span data-live="pool"></span> / ${st.shieldCapacity}`]);
     if (st.income) rows.push(['Output', `${st.income} cr/s · ${st.munitionsIncome} mun/s${s.coreLinked ? '' : ' (OFFLINE: no core uplink)'}`]);
@@ -441,7 +511,7 @@ export class Hud {
     if (st.analyze) rows.push(['Target marking', `+${Math.round(st.analyze * 100)}% damage`]);
     if (def.armed) rows.push(['Damage dealt / kills', '<span data-live="dealt"></span>']);
     const up = def.upgrades[s.level];
-    let html = `<div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:19px;font-weight:700;color:${hex(def.color)}">${this.structureTitle(s)}</span><span class="tag ok">Mk ${s.level + 1}</span></div>
+    let html = `<div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:19px;font-weight:700;color:${hex(def.color)}">${this.structureTitle(s)}</span><span class="tag ${s.level >= def.upgrades.length ? 'gold' : 'ok'}">Tier ${s.level} / ${def.upgrades.length}</span></div>
       <div class="desc">${def.role}</div>
       <div class="hpbar"><i data-live="hpbar"></i></div>
       <div class="stat-row"><span>Hull</span><b data-live="hull"></b></div>
@@ -776,7 +846,7 @@ export class Hud {
       `<h1 class="title" style="font-size:44px;${victory ? '' : 'text-shadow:0 0 28px rgba(255,58,85,0.9)'}">${victory ? 'LINE HELD' : 'BREACHED'}</h1>
       <div class="subtitle" style="color:${victory ? 'var(--cyan)' : 'var(--red)'}">${victory ? 'THE INCURSION IS BROKEN' : 'COMMAND CORE LOST'} — ${DIFFICULTIES[difficulty].name.toUpperCase()}</div>
       <div class="end-stats">
-        <div><b>${Math.min(w.waveIndex + (victory ? 0 : 1), w.waves.length)}/${w.waves.length}</b><span>Waves</span></div>
+        <div><b>${Math.min(w.waveIndex + (victory ? 0 : 1), w.waves.length)}/${w.waves.length}</b><span>${victory ? 'Waves' : 'Fell on wave'}</span></div>
         <div><b>${w.totalKills}</b><span>Machines destroyed</span></div>
         <div><b>${w.totalLeaks}</b><span>Breaches</span></div>
         <div><b>${w.structures.size}</b><span>Structures standing</span></div>

@@ -48,6 +48,7 @@ export const TOWERS: Record<TowerKind, TowerDef> = {
     upgrades: [
       { name: 'Twin Feed', cost: 70, description: 'Second barrel: +50% damage, faster cycling.', mods: { damage: 9, fireInterval: 0.2 } },
       { name: 'Tungsten Rounds', cost: 120, description: 'Armor-piercing rounds (pierce 4), longer reach.', mods: { damage: 13, armorPierce: 4, weaponRange: 4.2, hp: 170 } },
+      { name: 'Gatling Overdrive', cost: 200, description: 'Rotary cannons: 18 damage every 0.15s, pierce 6.', mods: { damage: 18, fireInterval: 0.15, armorPierce: 6, hp: 240 } },
     ],
   },
   longshot: {
@@ -69,6 +70,7 @@ export const TOWERS: Record<TowerKind, TowerDef> = {
     upgrades: [
       { name: 'Extended Barrel', cost: 120, description: 'Range 11, damage 75.', mods: { weaponRange: 11, damage: 75 } },
       { name: 'Siege Shells', cost: 200, description: 'Damage 120, wider blast, pierce 8.', mods: { damage: 120, splash: 1.8, armorPierce: 8 } },
+      { name: 'Rail Artillery', cost: 280, description: 'Range 13, 170 damage, pierce 12, faster reload.', mods: { weaponRange: 13, damage: 170, armorPierce: 12, fireInterval: 1.9 } },
     ],
   },
   blackout: {
@@ -90,6 +92,7 @@ export const TOWERS: Record<TowerKind, TowerDef> = {
     upgrades: [
       { name: 'Wideband Emitter', cost: 110, description: 'Pulse radius 5, strips 70 shield.', mods: { weaponRange: 5, sensorRange: 5.5, shieldStrip: 70 } },
       { name: 'Cascade Pulse', cost: 170, description: 'Strips 140 shield, 50% slow, 10 damage.', mods: { shieldStrip: 140, slow: 0.5, damage: 10 } },
+      { name: 'Singularity Field', cost: 240, description: 'Radius 6, strips 220 shield, 60% slow, 18 damage.', mods: { weaponRange: 6, sensorRange: 6.5, shieldStrip: 220, slow: 0.6, damage: 18 } },
     ],
   },
   hive: {
@@ -111,6 +114,7 @@ export const TOWERS: Record<TowerKind, TowerDef> = {
     upgrades: [
       { name: 'Expanded Bay', cost: 140, description: 'Three drones.', mods: { drones: 3 } },
       { name: 'Hunter-Killer AI', cost: 200, description: 'Four drones, 15 damage, leash 12.', mods: { drones: 4, damage: 15, leash: 12 } },
+      { name: 'Swarm Carrier', cost: 280, description: 'Six drones, 20 damage, leash 14.', mods: { drones: 6, damage: 20, leash: 14 } },
     ],
   },
   overwatch: {
@@ -132,6 +136,7 @@ export const TOWERS: Record<TowerKind, TowerDef> = {
     upgrades: [
       { name: 'Phased Array', cost: 100, description: 'Comms 9.5, radar 10.', mods: { commRange: 9.5, sensorRange: 10, hp: 120 } },
       { name: 'Battle Network', cost: 160, description: 'Marked targets take +35% damage; +5 processing.', mods: { analyze: 0.35, compute: 5 } },
+      { name: 'Strategic Uplink', cost: 220, description: 'Comms 12, radar 12, +50% marking, +8 processing.', mods: { commRange: 12, sensorRange: 12, analyze: 0.5, compute: 8, hp: 200 } },
     ],
   },
   bastion: {
@@ -153,6 +158,7 @@ export const TOWERS: Record<TowerKind, TowerDef> = {
     upgrades: [
       { name: 'Layered Field', cost: 110, description: 'Capacity 220, radius 3.6.', mods: { shieldCapacity: 220, shieldRadius: 3.6 } },
       { name: 'Aegis Lattice', cost: 170, description: 'Capacity 360, regen 18, hull 300.', mods: { shieldCapacity: 360, shieldRegen: 18, hp: 300 } },
+      { name: 'Citadel Dome', cost: 240, description: 'Capacity 600, regen 30, radius 4.2.', mods: { shieldCapacity: 600, shieldRegen: 30, shieldRadius: 4.2, hp: 450 } },
     ],
   },
   reactor: {
@@ -162,7 +168,7 @@ export const TOWERS: Record<TowerKind, TowerDef> = {
     role: 'Power generation',
     description: 'Supplies power to every structure in its network sector. Unpowered sectors fall back to batteries.',
     weakness: 'High-value target. Power only flows through network links.',
-    cost: 80,
+    cost: 60,
     damageType: 'energy',
     hitsAir: false,
     hitsGround: false,
@@ -170,10 +176,11 @@ export const TOWERS: Record<TowerKind, TowerDef> = {
     armed: false,
     commander: false,
     color: 0xffe14d,
-    base: stats({ hp: 150, powerSupply: 12, commRange: 3 }),
+    base: stats({ hp: 150, powerSupply: 16, commRange: 3 }),
     upgrades: [
-      { name: 'Fusion Core', cost: 100, description: 'Supply 18.', mods: { powerSupply: 18 } },
-      { name: 'Overdrive', cost: 150, description: 'Supply 26, comms 4.5.', mods: { powerSupply: 26, commRange: 4.5 } },
+      { name: 'Fusion Core', cost: 75, description: 'Supply 24.', mods: { powerSupply: 24 } },
+      { name: 'Overdrive', cost: 120, description: 'Supply 34, comms 4.5.', mods: { powerSupply: 34, commRange: 4.5 } },
+      { name: 'Antimatter Core', cost: 180, description: 'Supply 48, comms 5.5.', mods: { powerSupply: 48, commRange: 5.5, hp: 260 } },
     ],
   },
   fabricator: {
@@ -195,6 +202,7 @@ export const TOWERS: Record<TowerKind, TowerDef> = {
     upgrades: [
       { name: 'Assembly Line', cost: 120, description: '2 credits/s, 3.5 munitions/s.', mods: { income: 2, munitionsIncome: 3.5 } },
       { name: 'Nanoforge', cost: 180, description: '3.2 credits/s, 5 munitions/s.', mods: { income: 3.2, munitionsIncome: 5, hp: 110 } },
+      { name: 'Orbital Foundry', cost: 260, description: '5 credits/s, 8 munitions/s.', mods: { income: 5, munitionsIncome: 8, hp: 160 } },
     ],
   },
 };

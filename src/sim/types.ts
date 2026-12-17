@@ -140,6 +140,8 @@ export interface WaveDef {
   name: string;
   briefing: string;
   groups: WaveGroup[];
+  /** Id of the boss (data/bosses.ts) that closes the wave. */
+  boss: string;
 }
 
 export interface DifficultyDef {

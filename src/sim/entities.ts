@@ -1,3 +1,4 @@
+import type { BossDef } from '../data/bosses';
 import type { AdaptationReport } from './adaptation';
 import type {
   DamageType,
@@ -61,6 +62,8 @@ export interface Structure {
   /** Visual timers (seconds). */
   fireFlash: number;
   hitFlash: number;
+  /** Seconds remaining disabled by an EMP. */
+  stun: number;
 }
 
 export type EnemyMode = 'road' | 'hunt' | 'attack' | 'return';
@@ -107,6 +110,15 @@ export interface Enemy {
   alive: boolean;
   /** Visual time offset. */
   phase: number;
+  /** Boss definition when this enemy is a wave boss. */
+  boss: BossDef | null;
+  /** Visual scale multiplier. */
+  scale: number;
+  hasteTimer: number;
+  hasteCd: number;
+  empCd: number;
+  cloakTimer: number;
+  cloakCd: number;
 }
 
 export type ProjectileKind = 'bullet' | 'shell' | 'siege';
@@ -138,7 +150,10 @@ export type GameEvent =
   | { t: 'shot'; source: TowerKind | 'siege' | 'drone'; x: number; y: number; tx: number; ty: number }
   | { t: 'impact'; kind: ProjectileKind | 'drone'; x: number; y: number; radius: number }
   | { t: 'pulse'; x: number; y: number; radius: number }
-  | { t: 'kill'; enemy: EnemyKind; x: number; y: number; reward: number }
+  | { t: 'kill'; enemy: EnemyKind; x: number; y: number; reward: number; boss: boolean }
+  | { t: 'bossSpawn'; name: string; title: string }
+  | { t: 'emp'; x: number; y: number; radius: number }
+  | { t: 'earlyCall'; wave: number; bonus: number }
   | { t: 'leak'; enemy: EnemyKind; damage: number }
   | { t: 'built' | 'upgraded' | 'sold' | 'destroyed'; id: number; kind: TowerKind; x: number; y: number }
   | { t: 'shieldHit'; x: number; y: number }
@@ -146,6 +161,7 @@ export type GameEvent =
   | { t: 'waveStart'; wave: number }
   | { t: 'waveClear'; wave: number; bonus: number }
   | { t: 'uplink'; lost: number; restored: number }
+  | { t: 'power'; state: 'brownout' | 'nominal' | 'overcharge'; supply: number; demand: number }
   | { t: 'directive'; id: number; directive: Directive; queued: boolean }
   | { t: 'adapt'; report: AdaptationReport }
   | { t: 'log'; text: string; level: 'info' | 'warn' | 'alert' | 'good' }

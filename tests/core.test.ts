@@ -5,7 +5,7 @@ import { TOWERS, TOWER_ORDER, investedCost, statsAtLevel } from '../src/data/tow
 import { WAVES } from '../src/data/waves';
 import { ADAPT_WAVES, emptyStats, planAdaptation } from '../src/sim/adaptation';
 import { Grid } from '../src/sim/grid';
-import { BATTERY_EFFICIENCY, computeCriticality, computeNetwork, powerEfficiency, type NetNode } from '../src/sim/network';
+import { BATTERY_EFFICIENCY, OVERCHARGE_MAX, computeCriticality, computeNetwork, powerEfficiency, type NetNode } from '../src/sim/network';
 import { astar, suffixLengths } from '../src/sim/pathfinding';
 import { SpatialHash } from '../src/sim/spatial';
 import { selectTarget, type Targetable } from '../src/sim/targeting';
@@ -36,7 +36,7 @@ describe('data integrity', () => {
   });
   it('has fifteen waves, a boss, and at least six enemy archetypes', () => {
     expect(WAVES).toHaveLength(15);
-    expect(WAVES[14]!.groups.some((g) => g.enemy === 'overmind')).toBe(true);
+    expect(WAVES[14]!.boss).toBe('overmind');
     const used = new Set(WAVES.flatMap((w) => w.groups.map((g) => g.enemy)));
     expect(used.size).toBeGreaterThanOrEqual(6);
     for (const k of used) expect(ENEMIES[k]).toBeDefined();
@@ -98,7 +98,11 @@ describe('network topology', () => {
     const net = computeNetwork([node(0, 0, 0, { supply: 10, isCore: true }), node(1, 2, 0, { demand: 20 }), node(2, 30, 0, { demand: 4 })]);
     expect(net.components[net.componentOf.get(1)!]!.efficiency).toBeCloseTo(0.5);
     expect(net.components[net.componentOf.get(2)!]!.efficiency).toBe(BATTERY_EFFICIENCY);
-    expect(powerEfficiency(10, 5)).toBe(1);
+    expect(powerEfficiency(10, 10)).toBe(1);
+    expect(powerEfficiency(12.5, 10)).toBeCloseTo(1.125);
+    expect(powerEfficiency(15, 10)).toBeCloseTo(OVERCHARGE_MAX);
+    expect(powerEfficiency(100, 10)).toBeCloseTo(OVERCHARGE_MAX);
+    expect(powerEfficiency(1, 10)).toBe(BATTERY_EFFICIENCY);
   });
   it('identifies single points of failure; redundancy removes them', () => {
     // Chain: core - hub - a - b ; hub is critical.
@@ -199,11 +203,11 @@ describe('persistence', () => {
     expect(p.loadSettings().quality).toBe('low');
     store.setItem('breachline.settings.v1', JSON.stringify({ quality: 'ultra', masterVolume: 9, muted: 'yes' }));
     const fixed = p.loadSettings();
-    expect(fixed.quality).toBe('high');
+    expect(fixed.quality).toBe('medium');
     expect(fixed.masterVolume).toBe(1);
     expect(fixed.muted).toBe(false);
     store.setItem('breachline.settings.v1', '{not json');
-    expect(p.loadSettings().quality).toBe('high');
+    expect(p.loadSettings().quality).toBe('medium');
   });
   it('records best wave and victories', () => {
     const p = new Persistence(new MemoryStore());

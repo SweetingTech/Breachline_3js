@@ -43,6 +43,12 @@ class Game {
     const ui = document.getElementById('ui')!;
     this.renderer = new GameRenderer(viewport);
     this.renderer.applyQuality(this.settings.quality);
+    this.renderer.upgradeAffordable = (s) => {
+      const w = this.world;
+      if (!w || !this.playing) return false;
+      const up = TOWERS[s.kind].upgrades[s.level];
+      return !!up && w.credits >= up.cost;
+    };
     this.hud = new Hud(ui, this.uiActions(), this.settings, this.persistence.loadProgress());
     this.tutorial = new Tutorial(ui, () => {
       this.settings.tutorialDone = true;
@@ -314,9 +320,49 @@ class Game {
 
   // ------------------------------------------------------------------ loop
 
+  /** Frame-time samples (ms) for adaptive quality. */
+  private frameSamples: number[] = [];
+  private qualityCooldown = 0;
+
+  /**
+   * Steps graphics quality down when the machine cannot hold ~35 fps, so the game never
+   * saturates the GPU. The choice is saved and announced; players can raise it again in Settings.
+   */
+  private adaptQuality(frameMs: number): void {
+    if (this.attract || this.paused || this.hud.hasScreen()) return;
+    // Background or unfocused pages get throttled frame callbacks; that is not the GPU struggling.
+    if (document.hidden || !document.hasFocus()) {
+      this.frameSamples.length = 0;
+      return;
+    }
+    // A single long gap is a stall (tab switch, GC, OS), not sustained load.
+    if (frameMs > 250) return;
+    if (this.qualityCooldown > 0) {
+      this.qualityCooldown--;
+      return;
+    }
+    this.frameSamples.push(frameMs);
+    if (this.frameSamples.length < 120) return;
+    const sorted = [...this.frameSamples].sort((a, b) => a - b);
+    this.frameSamples.length = 0;
+    const median = sorted[sorted.length >> 1]!;
+    if (median <= 28 || this.settings.quality === 'low') return;
+    const next = this.settings.quality === 'high' ? 'medium' : 'low';
+    this.settings.quality = next;
+    this.persistence.saveSettings(this.settings);
+    this.renderer.applyQuality(next);
+    this.qualityCooldown = 180;
+    this.hud.toast(`Graphics lowered to ${next.toUpperCase()} to keep the game smooth (Settings to change).`);
+  }
+
   private frame(now: number): void {
-    const dt = Math.min(0.1, (now - this.last) / 1000);
+    requestAnimationFrame((t) => this.frame(t));
+    // Cap at ~60 fps: high-refresh monitors would otherwise render 2-3x more frames for no gain.
+    if (now - this.last < 1000 / 62) return;
+    const frameMs = now - this.last;
+    const dt = Math.min(0.1, frameMs / 1000);
     this.last = now;
+    if (this.playing) this.adaptQuality(frameMs);
     const w = this.world;
     if (w) {
       this.input.update(dt);
@@ -368,7 +414,6 @@ class Game {
         this.tutorial.update({ world: w, showNetwork: this.showNetwork, directiveChanged: this.directiveChanged, selectedId: this.selectedId });
       }
     }
-    requestAnimationFrame((t) => this.frame(t));
   }
 
   private checkEnd(): void {
