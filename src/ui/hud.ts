@@ -408,16 +408,22 @@ export class Hud {
     launch.disabled = w.phase !== 'build' && !early;
     const label = w.phase === 'combat'
       ? early
-        ? `CALL NEXT WAVE <small>+${Math.round(earlyCallBonus(w.waveIndex + 1) * w.diff.rewardMult)} cr</small> <span class="kbd">Enter</span>`
-        : 'WAVE DEPLOYING… <span class="kbd">Enter</span>'
+        ? `CALL NEXT WAVE <small>+${Math.round(earlyCallBonus(w.waveIndex + 1) * w.diff.rewardMult)} cr</small>`
+        : 'WAVE DEPLOYING…'
       : 'LAUNCH WAVE <span class="kbd">Enter</span>';
     if (launch.innerHTML !== label) launch.innerHTML = label;
     launch.classList.toggle('early', early);
     if (key === this.intelKey) return;
     this.intelKey = key;
     const body = this.el.intelBody!;
-    const final = intel.index >= w.waves.length;
+    const final = intel.index >= w.waves.length || w.phase === 'victory';
     body.querySelector('.wname')!.innerHTML = final ? 'All waves cleared' : `${w.phase === 'combat' ? 'Engaging' : 'Next'}: ${intel.index + 1}. ${esc(intel.name)}`;
+    if (final) {
+      body.querySelector('.brief')!.textContent = 'The Incursion is broken. Meridian holds.';
+      body.querySelector('.chips')!.innerHTML = '';
+      body.querySelector('.adaptbox')!.innerHTML = '';
+      return;
+    }
     body.querySelector('.brief')!.textContent = intel.briefing;
     body.querySelector('.chips')!.innerHTML = intel.composition
       .map((c) => {
@@ -840,7 +846,7 @@ export class Hud {
       `<h1 class="title" style="font-size:44px;${victory ? '' : 'text-shadow:0 0 28px rgba(255,58,85,0.9)'}">${victory ? 'LINE HELD' : 'BREACHED'}</h1>
       <div class="subtitle" style="color:${victory ? 'var(--cyan)' : 'var(--red)'}">${victory ? 'THE INCURSION IS BROKEN' : 'COMMAND CORE LOST'} — ${DIFFICULTIES[difficulty].name.toUpperCase()}</div>
       <div class="end-stats">
-        <div><b>${Math.min(w.waveIndex + (victory ? 0 : 1), w.waves.length)}/${w.waves.length}</b><span>Waves</span></div>
+        <div><b>${Math.min(w.waveIndex + (victory ? 0 : 1), w.waves.length)}/${w.waves.length}</b><span>${victory ? 'Waves' : 'Fell on wave'}</span></div>
         <div><b>${w.totalKills}</b><span>Machines destroyed</span></div>
         <div><b>${w.totalLeaks}</b><span>Breaches</span></div>
         <div><b>${w.structures.size}</b><span>Structures standing</span></div>

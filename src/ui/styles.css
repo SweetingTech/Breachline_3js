@@ -104,7 +104,8 @@ button { font-family: var(--sans); cursor: pointer; }
 .adapt { border: 1px solid var(--red); background: rgba(255, 58, 85, 0.1); padding: 6px 8px; margin-bottom: 8px; font-size: 12px; line-height: 1.35; }
 .adapt b { color: var(--red); letter-spacing: 0.1em; display: block; font-size: 12px; }
 .adapt em { color: var(--green); font-style: normal; display: block; margin-top: 3px; }
-#launch { width: 100%; padding: 9px; font-size: 15px; }
+#launch { width: 100%; padding: 9px; font-size: 15px; white-space: nowrap; }
+#launch.early { font-size: 13px; letter-spacing: 0.06em; padding: 9px 6px; }
 
 /* Inspect */
 #inspect { top: 68px; right: 8px; width: 300px; max-height: calc(100vh - 330px); overflow-y: auto; }

@@ -330,6 +330,13 @@ class Game {
    */
   private adaptQuality(frameMs: number): void {
     if (this.attract || this.paused || this.hud.hasScreen()) return;
+    // Background or unfocused pages get throttled frame callbacks; that is not the GPU struggling.
+    if (document.hidden || !document.hasFocus()) {
+      this.frameSamples.length = 0;
+      return;
+    }
+    // A single long gap is a stall (tab switch, GC, OS), not sustained load.
+    if (frameMs > 250) return;
     if (this.qualityCooldown > 0) {
       this.qualityCooldown--;
       return;

@@ -426,9 +426,11 @@ export class World {
     this.uplinkRestored += restored;
     if (this.time >= this.uplinkReportAt && (this.uplinkLost || this.uplinkRestored)) {
       const offline = [...this.structures.values()].filter((x) => !x.coreLinked).length;
-      if (this.uplinkLost) this.log(`Network fracture: ${offline} structure${offline === 1 ? '' : 's'} now off core uplink.`, 'warn');
+      // Links that dropped and reconnected within the window net out to a restore, not a fracture.
+      const lost = offline > 0 ? this.uplinkLost : 0;
+      if (lost) this.log(`Network fracture: ${offline} structure${offline === 1 ? '' : 's'} now off core uplink.`, 'warn');
       else this.log(`Uplink restored${offline ? ` (${offline} still off-core)` : ' across the network'}.`, 'good');
-      this.emit({ t: 'uplink', lost: this.uplinkLost, restored: this.uplinkRestored });
+      this.emit({ t: 'uplink', lost, restored: this.uplinkRestored });
       this.uplinkLost = this.uplinkRestored = 0;
       this.uplinkReportAt = this.time + 2;
     }
@@ -532,7 +534,13 @@ export class World {
     this.economy.supply(waveResupply(n));
     this.history.push(this.stats);
     this.emit({ t: 'waveClear', wave: this.waveIndex, bonus });
-    this.log(`Wave ${n} repelled. +${bonus} credits, munitions resupplied.`, 'good');
+    const left = this.enemies.length;
+    this.log(
+      left > 0
+        ? `Wave ${n} bounty paid: +${bonus} credits, munitions resupplied. ${left} hostile${left === 1 ? '' : 's'} still on the field.`
+        : `Wave ${n} repelled. +${bonus} credits, munitions resupplied.`,
+      'good',
+    );
     this.waveIndex++;
   }
 
