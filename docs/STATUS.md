@@ -9,7 +9,7 @@
 | 3. Network mechanics and autonomous behavior | Done |
 | 4. Enemy variety and adaptive waves | Done |
 | 5. Visual presentation and tactical UI | Done |
-| 6. Gameplay system tests | Done: 34 Vitest tests |
+| 6. Gameplay system tests | Done: 47 Vitest tests |
 | 7. Full victory and defeat playtests | Done: automated campaign runs plus manual browser playtest |
 | 8. Fix discovered issues | Done (see log below) |
 
@@ -33,7 +33,7 @@
 | --- | --- |
 | Easy | Victory, no breaches |
 | Medium | Falls around wave 14 |
-| Hard | Falls around wave 8 |
+| Hard | Falls around wave 10 |
 
 The bot uses a fixed build order and never reacts to adaptation. A human who adapts (Blackouts against shields, redundant relays against Ghosts, a Bastion near siege lanes) should do much better. This is the intended difficulty curve.
 
@@ -41,7 +41,7 @@ The bot uses a fixed build order and never reacts to adaptation. A human who ada
 
 - Building a structure far from the core left it isolated at 40% power with no explanation. The tutorial now explains this.
 - At the starting build, core power (10) was immediately oversubscribed. Raised to 14.
-- Enemies were too small to read at tactical zoom. Models are now scaled ×1.7, and health bars were moved up.
+- Enemies were too small to read at tactical zoom. Models are now scaled ×1.7, health bars were moved up, and (later) every enemy got a colour-coded ground ring and tinted hull.
 - Moving Severers flooded the combat log with uplink lost/restored messages every tick. Reports are now debounced to every 2 seconds and show the net state.
 - The inspection panel rebuilt its DOM every time the targeting text changed, which could swallow button clicks mid-combat. Fast-changing values are now updated in place.
 - `netNodes(false)` (used for criticality) cleared live jam state. It now leaves enemy effects alone.
@@ -53,7 +53,7 @@ The bot uses a fixed build order and never reacts to adaptation. A human who ada
 - One map. The map format supports more, but only Meridian is included.
 - Audio is synthesized, with no music tracks.
 - Saves cover settings and progression only. A battle in progress isn't saved.
-- The production bundle is about 710 kB (190 kB gzipped). Three.js isn't code-split.
+- The production bundle is about 870 kB (257 kB gzipped). Three.js isn't code-split.
 
 ## Update: bosses, early calls, tiers, visuals
 
@@ -63,4 +63,21 @@ The bot uses a fixed build order and never reacts to adaptation. A human who ada
 - [x] Third upgrade tier for every structure; tiered models; upgrade light-column effect; affordable-upgrade chevrons
 - [x] Realism pass: PBR floor and hull maps, RoomEnvironment IBL, half-resolution GTAO (High), SMAA, bevelled geometry, fresnel shield dome
 - [x] Performance: static scenery and tower parts merged per material, shadows refreshed at 20 Hz, 60 fps cap, adaptive quality, Medium default
-- [x] Power overcharge (up to +25% at 150% supply) and brownout feedback: top-bar state, LOW/BATT icons, flickering or crackling lights, build-card warnings, power overlay in network view, brownout alert sound
+- [x] Power overcharge (up to +25% at 150% supply) and brownout feedback: top-bar state, LOW POWER / BATTERY labels, flickering or crackling lights, build-card warnings, power overlay in network view, brownout alert sound
+
+## Update: full playthrough fixes, visibility and Reactors
+
+A full Medium game (defeat on wave 14) and a full Easy game (victory over the Overmind) were played in the browser with no script errors. Fixes from that run:
+
+- [x] The Call Next Wave button no longer wraps or overflows
+- [x] Calling a wave early while enemies remain says the bounty was paid and how many are still on the field, instead of "repelled"
+- [x] No more "Network fracture: 0 structures" log lines when links drop and reconnect inside one report window
+- [x] After victory the wave panel reads "All waves cleared"; the defeat screen labels the wave stat "Fell on wave"
+- [x] Adaptive quality ignores hidden or unfocused windows and long stalls, which had been wrongly dropping graphics to Low
+- [x] Enemies are easier to see: colour-coded glowing ground rings, hulls tinted by type, Mites drawn slightly larger
+- [x] Reactors rebalanced: 60 cr for 16 supply (was 80 for 12); upgrades 75 / 120 / 180 cr for 24 / 34 / 48 supply
+
+## Install
+
+- [x] `install.ps1` (Windows) and `install.sh` (macOS / Linux) check for Node.js 20.19+ / 22.12+, run `npm ci`, and can start the game
+- [x] `package.json` declares the supported Node.js versions in `engines`

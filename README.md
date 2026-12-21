@@ -4,14 +4,40 @@ A tactical sci-fi tower defense game built with Three.js and TypeScript. You def
 
 > You don't just design the defense. You architect it.
 
-## Quick start
+![BREACHLINE gameplay: a linked tower network holding the road against a boss wave](docs/screenshot.jpg)
+
+## Requirements
+
+- **Node.js 20.19+ or 22.12+** (includes npm). Get the LTS build from [nodejs.org](https://nodejs.org).
+- A desktop browser with WebGL 2 (current Chrome, Edge, Firefox or Safari).
+
+Nothing else is needed: Three.js is installed by npm, and every model, texture and sound is generated at runtime.
+
+## Install and run
+
+The quickest way is the install script. It checks your Node.js version, installs dependencies, and with the run flag starts the game in your browser.
+
+```powershell
+# Windows (PowerShell)
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Run
+```
 
 ```bash
-npm install
-npm run dev        # http://localhost:5173
+# macOS / Linux
+./install.sh --run
+```
+
+Or by hand:
+
+```bash
+npm ci             # install exact dependency versions
+npm run dev        # start the game, then open http://localhost:5173
 npm test           # Vitest gameplay-system tests
 npm run build      # type-check + production build to dist/
+npm run preview    # serve the production build
 ```
+
+The production build in `dist/` is static files with relative paths, so it can be hosted on any static web host.
 
 To get a headless balance report, run `npx vite-node scripts/balance.ts normal`. It plays the whole campaign with a scripted bot and prints stats for each wave.
 
@@ -26,7 +52,7 @@ To get a headless balance report, run `npx vite-node scripts/balance.ts normal`.
 | Command hierarchy | An Overwatch gives its sector local command authority, even when the sector is cut off from the core. It can also broadcast one directive to every tower in its sector. |
 | Threat intelligence | Overwatch radar marks targets, which then take +20–35% damage from its sector. |
 | Autonomous execution | Disconnected towers keep fighting with local sensors and their last directive. New orders are queued until command reach returns. |
-| Resource management | **Credits** pay for construction. **Munitions** are spent per shot. **Power** is shared per network sector and sets how fast that sector's structures fire, launch drones, recharge shields and produce. A deficit browns the sector out (speed = supply ÷ demand, never below 40% battery), shown by a pulsing top bar, ⚡ LOW icons and stuttering lights. Surplus overcharges the sector, up to +25% speed at 150% supply, shown with electric crackle. The network view (N) colours each structure's sector: red brownout, amber battery, green nominal, cyan overcharged. Build cards warn when placing a structure would cause a brownout. **Processing** limits how many towers can run advanced directives. |
+| Resource management | **Credits** pay for construction. **Munitions** are spent per shot. **Power** is shared per network sector and sets how fast that sector's structures fire, launch drones, recharge shields and produce. A deficit browns the sector out (speed = supply ÷ demand, never below 40% battery), shown by a pulsing top bar, LOW POWER / BATTERY labels and stuttering lights. Surplus overcharges the sector, up to +25% speed at 150% supply, shown with electric crackle. The network view (N) colours each structure's sector: red brownout, amber battery, green nominal, cyan overcharged. Build cards warn when placing a structure would cause a brownout. **Processing** limits how many towers can run advanced directives. |
 
 ## Structures
 
@@ -38,12 +64,12 @@ To get a headless balance report, run `npx vite-node scripts/balance.ts normal`.
 | 4 | Hive | Drones that chase targets anywhere in a 9–12 tile leash | Low burst; leash shrinks when isolated |
 | 5 | Overwatch | Relay, radar, cloak detection, target marking, sector command, +processing | Unarmed; single point of failure |
 | 6 | Bastion | Regenerating shield that absorbs damage to nearby structures | Power hungry; doesn't stop leaks |
-| 7 | Reactor | Powers its network sector | High-value target |
+| 7 | Reactor | Powers its network sector: 60 cr for 16 supply, up to 48 at tier 3 | High-value target |
 | 8 | Fabricator | Produces credits and munitions while linked to the core | Fragile; slow to pay off |
 
 Every structure has three upgrade tiers. Each tier visibly changes the model (armour skirts, radiators, extra barrels, gold trim at tier 3) and plays a light-column upgrade effect. A yellow chevron floats over any structure you can currently afford to upgrade.
 
-**Enemies:** Mite (swarm), Juggernaut (armor), Aegis (shield), Wasp (air), Jammer (EW), Severer (comms disruptor), Ghost (cloaked infiltrator that hunts relays), Ram (siege).
+**Enemies:** Mite (swarm), Juggernaut (armor), Aegis (shield), Wasp (air), Jammer (EW), Severer (comms disruptor), Ghost (cloaked infiltrator that hunts relays), Ram (siege). Each type has its own colour, shown on its hull and on a glowing ring underneath it (Mites red, Juggernauts orange, Aegis blue, Wasps yellow), so you can read a wave at a glance.
 
 **Bosses:** every wave ends with its own boss (Broodmother, Twin-Fang Alpha, Bulwark Prime, Hornet Queen, Ironclad, Wirecutter, Specter, Static King, Earthshaker, Warlord, Swarmlord, Breaker, Null Shroud, Executioner, and finally the Overmind). Bosses combine abilities: summoning, haste sprints, regeneration, EMP bursts that knock structures offline, shield auras for escorts, phase cloaking, jamming and siege fire. The wave intel panel shows the boss before you launch.
 
@@ -51,7 +77,7 @@ Every structure has three upgrade tiers. Each tier visibly changes the model (ar
 
 **Difficulty:** Easy, Medium or Hard.
 
-**Graphics and performance:** PBR materials with procedural normal and roughness maps, image-based lighting, ambient occlusion (High), bloom and SMAA. Rendering is capped at 60 fps, and the game automatically lowers graphics quality if the frame rate stays low.
+**Graphics and performance:** PBR materials with procedural normal and roughness maps, image-based lighting, ambient occlusion (High), bloom and SMAA. Rendering is capped at 60 fps, and the game automatically lowers graphics quality if the frame rate stays low while you're playing (not while the window is in the background). Change quality any time in Settings: Low, Medium (default) or High.
 
 ## Controls
 
@@ -63,6 +89,15 @@ Every structure has three upgrade tiers. Each tier visibly changes the model (ar
 | Upgrade / sell / cycle directive | U · X · T |
 | Launch wave · pause · speed | Enter · Space · `[` `]` |
 | Network overlay · route overlay · center on core · help | N · L · C · H |
+
+## Project layout
+
+```
+src/        game source: sim/ (rules), render/ (Three.js), ui/, audio/, data/ (towers, enemies, bosses, waves)
+tests/      Vitest suites and the scripted bot player
+scripts/    balance.ts headless balance report
+docs/       architecture, status and the screenshot
+```
 
 ## Documentation
 
