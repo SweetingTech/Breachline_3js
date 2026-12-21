@@ -26,7 +26,7 @@ To get a headless balance report, run `npx vite-node scripts/balance.ts normal`.
 | Command hierarchy | An Overwatch gives its sector local command authority, even when the sector is cut off from the core. It can also broadcast one directive to every tower in its sector. |
 | Threat intelligence | Overwatch radar marks targets, which then take +20–35% damage from its sector. |
 | Autonomous execution | Disconnected towers keep fighting with local sensors and their last directive. New orders are queued until command reach returns. |
-| Resource management | **Credits** pay for construction. **Munitions** are spent per shot. **Power** is shared per network sector, and cut-off sectors fall back to 40% battery. **Processing** limits how many towers can run advanced directives. |
+| Resource management | **Credits** pay for construction. **Munitions** are spent per shot. **Power** is shared per network sector and sets how fast that sector's structures fire, launch drones, recharge shields and produce. A deficit browns the sector out (speed = supply ÷ demand, never below 40% battery), shown by a pulsing top bar, ⚡ LOW icons and stuttering lights. Surplus overcharges the sector, up to +25% speed at 150% supply, shown with electric crackle. The network view (N) colours each structure's sector: red brownout, amber battery, green nominal, cyan overcharged. Build cards warn when placing a structure would cause a brownout. **Processing** limits how many towers can run advanced directives. |
 
 ## Structures
 
@@ -41,9 +41,17 @@ To get a headless balance report, run `npx vite-node scripts/balance.ts normal`.
 | 7 | Reactor | Powers its network sector | High-value target |
 | 8 | Fabricator | Produces credits and munitions while linked to the core | Fragile; slow to pay off |
 
-Every structure has two upgrades.
+Every structure has three upgrade tiers. Each tier visibly changes the model (armour skirts, radiators, extra barrels, gold trim at tier 3) and plays a light-column upgrade effect. A yellow chevron floats over any structure you can currently afford to upgrade.
 
-**Enemies:** Mite (swarm), Juggernaut (armor), Aegis (shield), Wasp (air), Jammer (EW), Severer (comms disruptor), Ghost (cloaked infiltrator that hunts relays), Ram (siege), and the Overmind boss.
+**Enemies:** Mite (swarm), Juggernaut (armor), Aegis (shield), Wasp (air), Jammer (EW), Severer (comms disruptor), Ghost (cloaked infiltrator that hunts relays), Ram (siege).
+
+**Bosses:** every wave ends with its own boss (Broodmother, Twin-Fang Alpha, Bulwark Prime, Hornet Queen, Ironclad, Wirecutter, Specter, Static King, Earthshaker, Warlord, Swarmlord, Breaker, Null Shroud, Executioner, and finally the Overmind). Bosses combine abilities: summoning, haste sprints, regeneration, EMP bursts that knock structures offline, shield auras for escorts, phase cloaking, jamming and siege fire. The wave intel panel shows the boss before you launch.
+
+**Credits and early calls:** every kill pays credits on the spot (shown as floating +N popups). Once the current wave has fully deployed, the launch button becomes **Call Next Wave** and pays a bonus for starting the next wave early.
+
+**Difficulty:** Easy, Medium or Hard.
+
+**Graphics and performance:** PBR materials with procedural normal and roughness maps, image-based lighting, ambient occlusion (High), bloom and SMAA. Rendering is capped at 60 fps, and the game automatically lowers graphics quality if the frame rate stays low.
 
 ## Controls
 

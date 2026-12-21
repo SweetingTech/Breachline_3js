@@ -61,7 +61,7 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Graceful degradation',
-    text: 'If a relay falls or a disruptor cuts a link, structures turn orange: they keep fighting on local sensors and their last directives, at battery power. Watch Core Power in the top bar: if demand exceeds supply your sector browns out — Reactors (7) add supply; Fabricators (8) produce credits and munitions. Good luck.',
+    text: 'If a relay falls or a disruptor cuts a link, structures turn orange: they keep fighting on local sensors and their last directives, at battery power. Watch Core Power in the top bar: if demand exceeds supply your sector browns out (slower fire, lightning icons); surplus supply overcharges it, up to +25% speed. Reactors (7) add supply; Fabricators (8) produce credits and munitions. Good luck.',
   },
 ];
 

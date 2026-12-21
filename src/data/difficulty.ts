@@ -3,7 +3,7 @@ import type { Difficulty, DifficultyDef } from '../sim/types';
 export const DIFFICULTIES: Record<Difficulty, DifficultyDef> = {
   easy: {
     id: 'easy',
-    name: 'Cadet',
+    name: 'Easy',
     description: 'Weaker hulls, generous resources, a cautious Incursion.',
     hpMult: 0.75,
     countMult: 0.85,
@@ -15,7 +15,7 @@ export const DIFFICULTIES: Record<Difficulty, DifficultyDef> = {
   },
   normal: {
     id: 'normal',
-    name: 'Operator',
+    name: 'Medium',
     description: 'The intended experience. The Incursion adapts to dominant strategies.',
     hpMult: 1,
     countMult: 1,
@@ -27,7 +27,7 @@ export const DIFFICULTIES: Record<Difficulty, DifficultyDef> = {
   },
   hard: {
     id: 'hard',
-    name: 'Architect',
+    name: 'Hard',
     description: 'Tougher machines, larger waves, aggressive adaptation.',
     hpMult: 1.3,
     countMult: 1.2,

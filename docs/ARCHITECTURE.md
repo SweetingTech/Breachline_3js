@@ -38,7 +38,7 @@ scripts/        balance.ts headless balance report
 **4. The network graph is recomputed every tick.** There are rarely more than about 40 nodes, so rebuilding the graph each tick (O(n²) link test plus a DFS for components) is cheap. It also stays correct while jammers and severers move. Rules:
 - Two nodes link if their distance is at most the larger of their comm ranges.
 - A jammed node has no links. Links within a severer's radius are cut.
-- Each component pools its power supply and demand. With no supply, a component runs on 40% battery.
+- Each component pools its power supply and demand. Efficiency = supply ÷ demand, floored at 40% (battery) and, with surplus, rising linearly to 125% at 150% supply (`powerEfficiency`, `OVERCHARGE_MAX`). Efficiency scales fire rate, drone relaunch, shield regeneration and Fabricator output. Changes in the core sector's power state emit a `power` event (debounced for link flicker).
 - **Command reach** means the component contains the core or an Overwatch. Directives issued outside command reach are queued.
 - **Knowledge** is tracked per component: the set of contacts any sensor in the component sees. A cloaked contact counts only if a detector has revealed it.
 - `computeCriticality` removes each node in turn and counts how many structures lose the core. The worst node is reported as the single point of failure, shown in the UI and used by the Incursion's decapitation doctrine.

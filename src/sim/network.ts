@@ -66,10 +66,22 @@ export function segmentDistSq(p: Vec2, a: Vec2, b: Vec2): number {
   return dx * dx + dy * dy;
 }
 
+/** Most a sector can be overcharged by surplus power (fire rate, recharge and output). */
+export const OVERCHARGE_MAX = 1.25;
+/** Supply/demand ratio at which overcharge peaks: 150% supply gives the full +25%. */
+export const OVERCHARGE_FULL_RATIO = 1.5;
+
+/**
+ * Sector power efficiency. Below 1 the sector browns out (floored at battery power); surplus supply
+ * overcharges it, rising linearly to OVERCHARGE_MAX at OVERCHARGE_FULL_RATIO.
+ */
 export function powerEfficiency(supply: number, demand: number): number {
   if (demand <= 0) return 1;
   if (supply <= 0) return BATTERY_EFFICIENCY;
-  return Math.max(BATTERY_EFFICIENCY, Math.min(1, supply / demand));
+  const ratio = supply / demand;
+  if (ratio < 1) return Math.max(BATTERY_EFFICIENCY, ratio);
+  const k = Math.min(1, (ratio - 1) / (OVERCHARGE_FULL_RATIO - 1));
+  return 1 + k * (OVERCHARGE_MAX - 1);
 }
 
 /**

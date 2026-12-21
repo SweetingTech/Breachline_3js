@@ -19,7 +19,7 @@ export interface Progress {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  quality: 'high',
+  quality: 'medium',
   masterVolume: 0.7,
   sfxVolume: 0.8,
   ambienceVolume: 0.4,
