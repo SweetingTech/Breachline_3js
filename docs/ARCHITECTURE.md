@@ -4,7 +4,7 @@
 
 ```
 src/
-  data/         Data-driven content: towers.ts, enemies.ts, waves.ts, maps.ts, difficulty.ts
+  data/         Data-driven content: towers.ts, enemies.ts, bosses.ts, waves.ts, maps.ts, difficulty.ts
   sim/          Pure TypeScript simulation, with no DOM or Three.js imports
     types.ts        Shared types
     world.ts        World: the authoritative simulation and its command API
@@ -23,8 +23,11 @@ src/
   audio/        Web Audio procedural SFX and ambience
   persistence/  Versioned, validated localStorage (injectable store for tests)
   main.ts       Game controller: fixed-timestep loop and wiring
-tests/          Vitest suites plus the scripted bot used for full-campaign playtests
+tests/          Vitest suites (core, world, features) plus the scripted bot used for full-campaign playtests
 scripts/        balance.ts headless balance report
+docs/           This file, STATUS.md and the README screenshot
+install.ps1     Windows quick install (Node check, npm ci, optional run)
+install.sh      macOS / Linux quick install
 ```
 
 ## Key decisions
@@ -48,12 +51,14 @@ scripts/        balance.ts headless balance report
 **6. Adaptation is bounded and announced.** The Incursion may adapt only on waves 4, 6, 8, 10, 12 and 14. It looks at the last two waves' measured stats and scores five doctrines (armor, air, decapitation, shield, swarm). It picks the strongest signal above that doctrine's threshold and spends at most `adaptStrength` (15–35%) of the wave's threat budget. The plan is built during the build phase and shown in Wave Intel, together with the statistic that triggered it and a suggested counter. It adds enemies but never changes enemy or tower stats in secret.
 
 **7. Performance.**
-- Enemies use two `InstancedMesh` layers per kind (armored body plus emissive accents), with a translucent layer for cloaked units.
+- Enemies use two `InstancedMesh` layers per kind (armored body plus emissive accents), with a translucent layer for cloaked units. Hull and accent colours are per instance, so bosses carry their own livery and regular enemies are tinted by type. One shared instanced mesh draws a colour-coded ground ring under every enemy, and another draws boss markers.
+- Static scenery and the static parts of each tower are merged per material (`mergeStatic`), which keeps draw calls down. Shadows are re-rendered at 20 Hz rather than every frame.
+- `main.ts` caps rendering at 60 fps. Adaptive quality takes the median frame time over 120 frames and steps quality down (High → Medium → Low) if it stays above 28 ms. It skips samples while the page is hidden or unfocused and ignores single long stalls, because browsers throttle frame callbacks in the background.
 - Health and shield bars, projectiles, drones and enemy fields are also instanced.
 - Projectiles reuse objects from a free list. Effects come from fixed pools of blasts, rings and flashes, plus a ring-buffer particle system.
 - The spatial hash serves every range query.
 
-**8. Content is data.** Towers (stats and upgrade mods), enemies, waves (spawn groups), maps (ASCII layouts) and difficulties are plain objects, so new content needs no code changes.
+**8. Content is data.** Towers (stats and upgrade mods), enemies, bosses (base kind, stat multipliers and optional abilities), waves (spawn groups and a boss id), maps (ASCII layouts) and difficulties are plain objects, so new content needs no code changes. Boss abilities (summon, haste, regen, EMP, shield aura, cloak, jamming, link cutting, siege) are interpreted by `World.updateBoss`.
 
 ## Data flow per frame
 
