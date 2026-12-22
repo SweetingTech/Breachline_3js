@@ -103,6 +103,12 @@ A full Medium game (defeat on wave 14) and a full Easy game (victory over the Ov
 - [x] Rain on waves 4–6 and 13–15 (Settings toggle); embers rise when core integrity drops below 50%
 - [x] Fixed graphics quality not changing until restart when picked in Settings
 
+## Update: more generous credits
+
+- [x] Kill, wave-clear and early-call payouts up 50% on Easy and Medium and 58% on Hard
+- [x] Starting credits: Easy 480 to 620, Medium 380 to 500, Hard 340 to 500
+- [x] Scripted bot over three seeds: Easy still wins, Medium goes from losing on wave 13 to winning, Hard still loses on wave 9
+
 ## Install
 
 - [x] `install.ps1` (Windows) and `install.sh` (macOS / Linux) check for Node.js 20.19+ / 22.12+, run `npm ci`, and can start the game
