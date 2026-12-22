@@ -77,6 +77,38 @@ A full Medium game (defeat on wave 14) and a full Easy game (victory over the Ov
 - [x] Enemies are easier to see: colour-coded glowing ground rings, hulls tinted by type, Mites drawn slightly larger
 - [x] Reactors rebalanced: 60 cr for 16 supply (was 80 for 12); upgrades 75 / 120 / 180 cr for 24 / 34 / 48 supply
 
+## Update: isometric view
+
+- [x] Orthographic isometric camera with 90° snap rotation (Q/E or middle-drag); free tilt removed
+- [x] Cel-shaded models and tile-art floor with ink outlines (Medium and High), replacing the PBR materials
+- [x] Floating diorama board with sunken roads above a hazy city; terrain blocks lowered so they hide less
+- [x] Clicking any part of a structure selects it, not just its base tile
+- [x] Fixed the placement tile staying nearly invisible after hovering without a build selected
+
+## Update: pixel-art combat effects
+
+- [x] Explosions: white-hot star, fireball puffs cooling into smoke, debris, dust roll and scorch marks; staged blasts for bosses
+- [x] Muzzle flashes with jets, barrel smoke and ejected casings
+- [x] Bullet impacts in the target's colour; rounds skip off armoured enemies in hot streaks
+- [x] Forked lightning from Blackout pulses and boss EMPs to everything they reach; disabled structures crackle
+- [x] Hex-cell Bastion dome that forms, ripples when hit and shatters when drained
+- [x] Rounds climb to meet flying targets instead of hitting the ground beneath them
+
+## Update: status, stealth and weather effects
+
+- [x] Structures smoke below 65% health and burn below 45%, more fiercely as they fail
+- [x] Ghosts and phasing bosses break up into light when they cloak and snap together when revealed; sprinting bosses leave afterimages
+- [x] Overcharged structures stream energy upwards; upgrades pull light in, then send a shock along the floor
+- [x] Kills drop coins that fly home to the command core
+- [x] Rain on waves 4–6 and 13–15 (Settings toggle); embers rise when core integrity drops below 50%
+- [x] Fixed graphics quality not changing until restart when picked in Settings
+
+## Update: more generous credits
+
+- [x] Kill, wave-clear and early-call payouts up 50% on Easy and Medium and 58% on Hard
+- [x] Starting credits: Easy 480 to 620, Medium 380 to 500, Hard 340 to 500
+- [x] Scripted bot over three seeds: Easy still wins, Medium goes from losing on wave 13 to winning, Hard still loses on wave 9
+
 ## Install
 
 - [x] `install.ps1` (Windows) and `install.sh` (macOS / Linux) check for Node.js 20.19+ / 22.12+, run `npm ci`, and can start the game

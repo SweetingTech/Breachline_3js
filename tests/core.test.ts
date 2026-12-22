@@ -206,6 +206,8 @@ describe('persistence', () => {
     expect(fixed.quality).toBe('medium');
     expect(fixed.masterVolume).toBe(1);
     expect(fixed.muted).toBe(false);
+    // Settings saved before the weather option existed pick up its default.
+    expect(fixed.weather).toBe(true);
     store.setItem('breachline.settings.v1', '{not json');
     expect(p.loadSettings().quality).toBe('medium');
   });

@@ -1,13 +1,18 @@
 /** Keyboard and mouse input. Translates raw DOM events into semantic commands. */
 
+/** Middle-drag distance (px) that snaps the view round by one quarter turn. */
+const ROTATE_DRAG = 110;
+
 export interface InputHandlers {
   onKey(code: string, e: KeyboardEvent): void;
   onPointerMove(x: number, y: number): void;
   onLeftClick(x: number, y: number, shift: boolean): void;
   onRightClick(): void;
   onPan(dx: number, dz: number): void;
-  onRotate(d: number): void;
-  onTilt(d: number): void;
+  /** Right-drag, in pixels. */
+  onDragPan(dx: number, dy: number): void;
+  /** Quarter turns: +1 or -1. */
+  onRotate(turns: number): void;
   onZoom(factor: number): void;
 }
 
@@ -15,6 +20,7 @@ export class Input {
   private held = new Set<string>();
   private dragging: 'none' | 'pan' | 'rotate' = 'none';
   private dragMoved = 0;
+  private rotateDrag = 0;
   private last = { x: 0, y: 0 };
   private mouse = { x: -1, y: -1, inside: false };
   edgePan = false;
@@ -34,6 +40,7 @@ export class Input {
     el.addEventListener('mousedown', (e) => {
       this.last = { x: e.clientX, y: e.clientY };
       this.dragMoved = 0;
+      this.rotateDrag = 0;
       if (e.button === 2) this.dragging = 'pan';
       else if (e.button === 1) {
         this.dragging = 'rotate';
@@ -47,10 +54,13 @@ export class Input {
         const dx = e.clientX - this.last.x;
         const dy = e.clientY - this.last.y;
         this.dragMoved += Math.abs(dx) + Math.abs(dy);
-        if (this.dragging === 'pan') this.h.onPan(-dx * 0.06, -dy * 0.06);
+        if (this.dragging === 'pan') this.h.onDragPan(-dx, -dy);
         else {
-          this.h.onRotate(-dx * 0.006);
-          this.h.onTilt(dy * 0.004);
+          this.rotateDrag += dx;
+          if (Math.abs(this.rotateDrag) >= ROTATE_DRAG) {
+            this.h.onRotate(-Math.sign(this.rotateDrag));
+            this.rotateDrag = 0;
+          }
         }
         this.last = { x: e.clientX, y: e.clientY };
       }
@@ -97,10 +107,6 @@ export class Input {
       if (this.mouse.y > window.innerHeight - m) dz += 1;
     }
     if (dx || dz) this.h.onPan(dx * speed, dz * speed);
-    if (k('KeyQ')) this.h.onRotate(1.6 * dt);
-    if (k('KeyE')) this.h.onRotate(-1.6 * dt);
-    if (k('KeyR')) this.h.onTilt(0.8 * dt);
-    if (k('KeyF')) this.h.onTilt(-0.8 * dt);
     if (k('Equal') || k('NumpadAdd')) this.h.onZoom(1 - dt * 1.5);
     if (k('Minus') || k('NumpadSubtract')) this.h.onZoom(1 + dt * 1.5);
   }

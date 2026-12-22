@@ -3,58 +3,29 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { TOWERS } from '../data/towers';
 import type { EnemyKind, TowerKind } from '../sim/types';
-import { hullMaps } from './textures';
+import { hullTexture, toonGradient } from './textures';
 
-/** Procedural, original models for every structure and enemy, built from bevelled PBR parts. */
+/** Procedural, original models for every structure and enemy, built from bevelled cel-shaded parts. */
 
 const matCache = new Map<string, THREE.Material>();
 
-/** Painted, panelled hull metal with normal/roughness detail. */
-export function hull(color = 0x59606c, metalness = 0.7, roughness = 0.55, repeat = 1): THREE.MeshStandardMaterial {
-  const key = `hull|${color}|${metalness}|${roughness}|${repeat}`;
+/** Painted, panelled hull plating in flat cel-shaded tones. */
+export function hull(color = 0x8f9bb8): THREE.MeshToonMaterial {
+  const key = `hull|${color}`;
   const hit = matCache.get(key);
-  if (hit) return hit as THREE.MeshStandardMaterial;
-  const maps = hullMaps();
-  // Standard (not physical) shading keeps the per-pixel cost low on integrated GPUs.
-  const m = new THREE.MeshStandardMaterial({
-    color,
-    metalness,
-    roughness,
-    map: maps.map,
-    normalMap: maps.normalMap,
-    roughnessMap: maps.roughnessMap,
-    normalScale: new THREE.Vector2(0.8, 0.8),
-  });
-  if (repeat !== 1) {
-    m.map = maps.map.clone();
-    m.normalMap = maps.normalMap.clone();
-    m.roughnessMap = maps.roughnessMap.clone();
-    for (const t of [m.map, m.normalMap, m.roughnessMap]) {
-      t.repeat.set(repeat, repeat);
-      t.needsUpdate = true;
-    }
-  }
+  if (hit) return hit as THREE.MeshToonMaterial;
+  const m = new THREE.MeshToonMaterial({ color, map: hullTexture(), gradientMap: toonGradient() });
   matCache.set(key, m);
   return m;
 }
-export const gunmetal = () => hull(0x2c3038, 0.85, 0.42);
-export const darkSteel = () => hull(0x1b1e24, 0.9, 0.5);
-export const gold = () => hull(0xc9973a, 1, 0.3);
-export const rubber = () => {
-  const hit = matCache.get('rubber');
-  if (hit) return hit as THREE.MeshStandardMaterial;
-  const m = new THREE.MeshStandardMaterial({ color: 0x101114, roughness: 0.9, metalness: 0 });
-  matCache.set('rubber', m);
-  return m;
-};
+export const gunmetal = () => hull(0x566080);
+export const darkSteel = () => hull(0x3b4260);
+export const gold = () => hull(0xffc24a);
 /** Emissive accent. A fresh instance is returned because towers animate their accents. */
 export const glow = (color: number, intensity = 2.2) =>
   new THREE.MeshStandardMaterial({ color: 0x050505, emissive: color, emissiveIntensity: intensity, roughness: 0.3, metalness: 0 });
 export const glass = (color: number) =>
   new THREE.MeshStandardMaterial({ color, metalness: 0.2, roughness: 0.05, transparent: true, opacity: 0.55, emissive: color, emissiveIntensity: 0.6 });
-
-/** Back-compat helper used by scene props. */
-export const metal = (color = 0x3a3f4a, rough = 0.45, metalness = 0.75) => hull(color, metalness, rough);
 
 export interface TowerModel {
   root: THREE.Group;
@@ -125,7 +96,7 @@ function foundation(color: number, level: number, accents: THREE.MeshStandardMat
   ring.rotation.x = Math.PI / 2;
   ring.rotation.z = Math.PI / 6;
   g.add(ring);
-  g.add(mesh(lathe([[0, 0], [0.66, 0], [0.7, 0.05], [0.64, 0.14], [0, 0.14]], 6), hull(0x4b525e), 0, 0.25, 0));
+  g.add(mesh(lathe([[0, 0], [0.66, 0], [0.7, 0.05], [0.64, 0.14], [0, 0.14]], 6), hull(0x7884a6), 0, 0.25, 0));
   // Bolts.
   const boltGeo = cyl(0.035, 0.035, 0.05, 6);
   for (let i = 0; i < 6; i++) {
@@ -136,7 +107,7 @@ function foundation(color: number, level: number, accents: THREE.MeshStandardMat
   if (level >= 1) {
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
-      const plate = mesh(rbox(0.5, 0.26, 0.08, 0.03), level >= 3 ? gold() : hull(0x6a717c), Math.cos(a) * 0.86, 0.15, Math.sin(a) * 0.86);
+      const plate = mesh(rbox(0.5, 0.26, 0.08, 0.03), level >= 3 ? gold() : hull(0xa3afcc), Math.cos(a) * 0.86, 0.15, Math.sin(a) * 0.86);
       plate.rotation.y = -a + Math.PI / 2;
       plate.rotation.x = 0.18;
       g.add(plate);
@@ -219,7 +190,8 @@ export function buildTowerModel(kind: TowerKind, level = 0): TowerModel {
   head.position.y = 0.4;
   root.add(head);
   const spinners: THREE.Object3D[] = [];
-  const body = level >= 3 ? hull(0x7a6a4a, 0.85, 0.38) : hull(0x5d6470);
+  // Each structure's plating carries its role colour, so a tower reads at a glance like a sprite.
+  const body = hull(new THREE.Color(level >= 3 ? 0xe0cfa0 : 0xc6d0e8).lerp(new THREE.Color(color), 0.5).getHex());
   const dark = darkSteel();
   const accent = glow(color);
   accents.push(accent);
@@ -254,7 +226,7 @@ export function buildTowerModel(kind: TowerKind, level = 0): TowerModel {
           barrels.add(mesh(barrelGeo(0.85, 0.055), dark, 0, 0, z));
         }
       }
-      if (level >= 2) turret.add(mesh(rbox(0.3, 0.25, 0.14, 0.04), hull(0x4a5a4a), -0.05, 0, -0.36)); // ammo drum
+      if (level >= 2) turret.add(mesh(rbox(0.3, 0.25, 0.14, 0.04), hull(0x6f9a6a), -0.05, 0, -0.36)); // ammo drum
       turret.add(barrels);
       recoil = barrels;
       head.add(turret);
@@ -390,7 +362,7 @@ export function buildTowerModel(kind: TowerKind, level = 0): TowerModel {
       }
       head.add(rings);
       for (const [x, z] of [[0.6, 0.45], [-0.6, -0.45], ...(level >= 2 ? [[0.6, -0.45], [-0.6, 0.45]] : [])]) {
-        head.add(mesh(lathe([[0, 0], [0.24, 0], [0.18, 0.4], [0.2, 0.62], [0, 0.62]], 16), hull(0x8a8f98), x!, -0.2, z!));
+        head.add(mesh(lathe([[0, 0], [0.24, 0], [0.18, 0.4], [0.2, 0.62], [0, 0.62]], 16), hull(0xc3cbe0), x!, -0.2, z!));
       }
       head.add(mesh(cyl(0.32, 0.46, 0.15, 20), dark, 0, 1.2, 0));
       if (level >= 3) {
@@ -410,14 +382,14 @@ export function buildTowerModel(kind: TowerKind, level = 0): TowerModel {
       for (let k = 0; k < arms; k++) {
         const arm = new THREE.Group();
         arm.position.set(0.25 - k * 0.5, 0.62, k * 0.2);
-        const seg = mesh(rbox(0.6, 0.09, 0.09, 0.03), hull(0xd2a23a, 0.6, 0.4), 0.3, 0.2, 0);
+        const seg = mesh(rbox(0.6, 0.09, 0.09, 0.03), hull(0xd2a23a), 0.3, 0.2, 0);
         seg.rotation.z = 0.5;
         arm.add(seg);
         arm.add(mesh(new THREE.SphereGeometry(0.07, 10, 10), accent, 0.55, 0.36, 0));
         spinners.push(arm);
         head.add(arm);
       }
-      if (level >= 1) head.add(mesh(rbox(0.5, 0.3, 0.5, 0.05), hull(0x3d6a8a), 0.3, 0.75, -0.25)); // crate
+      if (level >= 1) head.add(mesh(rbox(0.5, 0.3, 0.5, 0.05), hull(0x4f93c4), 0.3, 0.75, -0.25)); // crate
       break;
     }
   }
@@ -432,7 +404,7 @@ export function buildTowerModel(kind: TowerKind, level = 0): TowerModel {
 /** The command core: tiered spire with counter-rotating rings. */
 export function buildCoreModel(): { root: THREE.Group; rings: THREE.Object3D[]; beacon: THREE.MeshStandardMaterial } {
   const root = new THREE.Group();
-  const body = hull(0x4a515d);
+  const body = hull(0xa9b6d6);
   const dark = darkSteel();
   const cyan = glow(0x35e0ff, 2.5);
   root.add(mesh(lathe([[0, 0], [1.9, 0], [1.85, 0.3], [1.5, 0.45], [1.45, 1.3], [1.05, 1.45], [0.95, 2.9], [0.55, 3.1], [0.45, 4.2], [0, 4.3]], 8), body));

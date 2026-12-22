@@ -1,10 +1,26 @@
 import * as THREE from 'three';
+import { CoinStream } from './pickups';
+import { PixelFx, Shape } from './pixelfx';
 import { beamTexture, glowTexture, textTexture } from './textures';
 
-/** Pooled transient visual effects: explosions, smoke, shockwaves, upgrade beams, popups, sparks. */
+const rand = (min: number, max: number) => min + Math.random() * (max - min);
+const _v = new THREE.Vector3();
+const _w = new THREE.Vector3();
+const DEBRIS = [0x8a98c2, 0x5c6b90, 0x3b4260];
+const DUST = 0x6d78a0;
+
+/** Pooled transient visual effects: explosions, muzzle flashes, lightning, shockwaves, beams, popups. */
 export class Effects {
   readonly group = new THREE.Group();
-  private blasts: { mesh: THREE.Mesh; life: number; max: number; size: number }[] = [];
+  private fx = new PixelFx();
+  private coins = new CoinStream((at) => {
+    this.motes(at, 3, 0xffd84d, 0.4, 2.5);
+    this.fx.sprite(Shape.Star, _v.copy(at).add(_w.set(rand(-0.5, 0.5), rand(-0.6, 0.6), rand(-0.5, 0.5))), { life: 0.16, size: 0.5, color: 0xffd84d, dir: _w.set(1, 1, 0) });
+  });
+  /** Where collected credits fly to. */
+  private home = new THREE.Vector3();
+  /** Actions waiting to fire, for staged blasts. */
+  private queue: { t: number; run: () => void }[] = [];
   private rings: { mesh: THREE.Mesh; life: number; max: number; size: number }[] = [];
   private flashes: { sprite: THREE.Sprite; life: number; max: number; size: number }[] = [];
   private sparkCount = 1500;
@@ -13,24 +29,15 @@ export class Effects {
   private sparkVel: Float32Array;
   private sparkLife: Float32Array;
   private sparkGeo: THREE.BufferGeometry;
+  private sparkMat: THREE.PointsMaterial;
   private nextSpark = 0;
   private tex = glowTexture();
   private beams: { group: THREE.Group; mats: THREE.MeshBasicMaterial[]; life: number; max: number; tier: number }[] = [];
   private popups: { sprite: THREE.Sprite; life: number; max: number; rise: number }[] = [];
-  private smoke: { sprite: THREE.Sprite; life: number; max: number; size: number; vy: number }[] = [];
   private shock: { mesh: THREE.Mesh; life: number; max: number; size: number }[] = [];
 
   constructor() {
-    const blastGeo = new THREE.IcosahedronGeometry(1, 2);
-    for (let i = 0; i < 48; i++) {
-      const m = new THREE.Mesh(
-        blastGeo,
-        new THREE.MeshBasicMaterial({ color: 0xffaa33, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
-      );
-      m.visible = false;
-      this.group.add(m);
-      this.blasts.push({ mesh: m, life: 0, max: 1, size: 1 });
-    }
+    this.group.add(this.fx.group, this.coins.mesh);
     const ringGeo = new THREE.RingGeometry(0.92, 1, 64).rotateX(-Math.PI / 2);
     for (let i = 0; i < 24; i++) {
       const m = new THREE.Mesh(
@@ -56,17 +63,12 @@ export class Effects {
     this.sparkGeo = new THREE.BufferGeometry();
     this.sparkGeo.setAttribute('position', new THREE.BufferAttribute(this.sparkPos, 3));
     this.sparkGeo.setAttribute('color', new THREE.BufferAttribute(this.sparkCol, 3));
-    const pts = new THREE.Points(
-      this.sparkGeo,
-      new THREE.PointsMaterial({
-        size: 0.35,
-        map: this.tex,
-        vertexColors: true,
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    );
+    this.sparkMat = new THREE.PointsMaterial({
+      vertexColors: true,
+      transparent: true,
+      depthWrite: false,
+    });
+    const pts = new THREE.Points(this.sparkGeo, this.sparkMat);
     pts.frustumCulled = false;
     this.group.add(pts);
 
@@ -94,12 +96,6 @@ export class Effects {
       sp.visible = false;
       this.group.add(sp);
       this.popups.push({ sprite: sp, life: 0, max: 1, rise: 2 });
-    }
-    for (let i = 0; i < 64; i++) {
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tex, color: 0x2a2a2e, transparent: true, depthWrite: false }));
-      sp.visible = false;
-      this.group.add(sp);
-      this.smoke.push({ sprite: sp, life: 0, max: 1, size: 1, vy: 1 });
     }
     const shockGeo = new THREE.RingGeometry(0.7, 1, 64).rotateX(-Math.PI / 2);
     for (let i = 0; i < 12; i++) {
@@ -140,16 +136,12 @@ export class Effects {
     p.sprite.visible = true;
   }
 
-  /** Billowing smoke puffs for explosions and wreckage. */
-  puff(pos: THREE.Vector3, n: number, size: number): void {
+  /** Billowing cel-shaded smoke or dust. */
+  puff(pos: THREE.Vector3, n: number, size: number, color = DUST): void {
     for (let i = 0; i < n; i++) {
-      const s = this.smoke.find((x) => x.life <= 0);
-      if (!s) return;
-      s.life = s.max = 0.9 + Math.random() * 0.9;
-      s.size = size * (0.7 + Math.random() * 0.6);
-      s.vy = 0.8 + Math.random() * 1.2;
-      s.sprite.position.set(pos.x + (Math.random() - 0.5) * size, pos.y, pos.z + (Math.random() - 0.5) * size);
-      s.sprite.visible = true;
+      _v.set(pos.x + rand(-0.5, 0.5) * size, pos.y + rand(0, 0.3) * size, pos.z + rand(-0.5, 0.5) * size);
+      _w.set(rand(-0.6, 0.6), rand(0.6, 1.8), rand(-0.6, 0.6));
+      this.fx.sprite(Shape.Smoke, _v, { life: rand(0.6, 1.2), size: size * rand(0.25, 0.42), grow: 1.7, color, vel: _w, drag: 1.2 });
     }
   }
 
@@ -163,20 +155,213 @@ export class Effects {
     s.mesh.visible = true;
   }
 
-  explosion(pos: THREE.Vector3, size: number, color = 0xffaa33): void {
-    const b = this.blasts.find((x) => x.life <= 0) ?? this.blasts[0]!;
-    b.life = b.max = 0.45 + size * 0.08;
-    b.size = size;
-    b.mesh.position.copy(pos);
-    (b.mesh.material as THREE.MeshBasicMaterial).color.setHex(color);
-    b.mesh.visible = true;
-    this.flash(pos, size * 3, color, 0.25);
-    this.sparks(pos, Math.round(10 + size * 14), color, 4 + size * 3);
-    this.sparks(pos, Math.round(6 + size * 6), 0xfff0c0, 6 + size * 3);
-    if (size > 0.9) {
-      this.puff(pos, Math.min(6, Math.round(size * 2)), size * 1.2);
-      this.shockwave(pos, size * 2.2, color, 0.35);
+  /**
+   * A blast: white-hot star, fireball puffs cooling into smoke, and debris thrown in arcs. Large ones
+   * roll dust outwards. `floor` is the ground height below it; pass `scorch` for blasts at ground level.
+   */
+  explosion(pos: THREE.Vector3, size: number, color = 0xff8a2a, floor = 0, scorch = false): void {
+    const at = pos.clone();
+    this.fx.sprite(Shape.Star, at, { life: 0.13, size: size * 1.7, grow: 1.25, color, dir: _w.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)) });
+    const puffs = Math.min(20, Math.round(4 + size * 4));
+    for (let i = 0; i < puffs; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const out = rand(0.1, 1);
+      _w.set(Math.cos(a) * out, rand(0.2, 1.1), Math.sin(a) * out);
+      _v.copy(at).addScaledVector(_w, size * 0.3);
+      _w.multiplyScalar(size * 2.4);
+      this.fx.sprite(Shape.Fire, _v, { life: rand(0.4, 0.75) + size * 0.07, size: size * rand(0.26, 0.46), grow: 1.55, color, vel: _w, drag: 3.2, delay: rand(0, 0.07) });
     }
+    const chunks = Math.min(18, Math.round(2 + size * 3.5));
+    for (let i = 0; i < chunks; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = rand(1.5, 4) * (0.7 + size * 0.35);
+      const k = rand(0.09, 0.19) * (0.8 + size * 0.2);
+      this.fx.chunk(at, _w.set(Math.cos(a) * sp, rand(3, 7) * (0.8 + size * 0.12), Math.sin(a) * sp), i % 3 ? DEBRIS[i % DEBRIS.length]! : color, [k, k * 0.7, k], floor, rand(0.6, 1.2));
+    }
+    this.flash(at, size * 1.8, color, 0.1);
+    this.sparks(at, Math.round(5 + size * 6), color, 4 + size * 2);
+    if (size > 0.9) {
+      const rolls = Math.min(14, Math.round(4 + size * 3));
+      for (let i = 0; i < rolls; i++) {
+        const a = ((i + Math.random()) / rolls) * Math.PI * 2;
+        _w.set(Math.cos(a), 0.08, Math.sin(a)).multiplyScalar(size * rand(2.2, 3.4));
+        _v.set(at.x, floor + 0.2, at.z).addScaledVector(_w, 0.08);
+        this.fx.sprite(Shape.Smoke, _v, { life: rand(0.45, 0.8), size: size * rand(0.14, 0.24), grow: 1.8, color: DUST, vel: _w, drag: 3.5, delay: 0.04 });
+      }
+      this.shockwave(at, size * 2.2, color, 0.35);
+    }
+    if (scorch) this.fx.scorch(at, floor, size * 1.15);
+  }
+
+  /** Boss death: a chain of blasts across the hull, then the main one. */
+  bigExplosion(pos: THREE.Vector3, size: number, color: number, floor: number): void {
+    const at = pos.clone();
+    for (let i = 0; i < 5; i++) {
+      const p = at.clone().add(_v.set(rand(-1, 1) * size * 0.45, rand(0, 0.4) * size, rand(-1, 1) * size * 0.45));
+      this.queue.push({ t: i * 0.09, run: () => this.explosion(p, size * rand(0.2, 0.34), 0xff8a2a, floor) });
+    }
+    this.queue.push({ t: 0.48, run: () => this.explosion(at, size, color, floor, true) });
+  }
+
+  /** Gun flash: star, jet, barrel smoke and an ejected casing. `dir` is the horizontal aim. */
+  muzzle(pos: THREE.Vector3, dir: THREE.Vector3, heavy: boolean, color: number, floor: number): void {
+    const k = heavy ? 2.1 : 1;
+    this.fx.sprite(Shape.Jet, pos, { life: heavy ? 0.13 : 0.075, size: 0.85 * k, color, dir });
+    this.fx.sprite(Shape.Star, pos, { life: heavy ? 0.11 : 0.06, size: 0.52 * k, color, dir });
+    if (heavy) {
+      for (let i = 0; i < 5; i++) {
+        _w.copy(dir).multiplyScalar(rand(0.6, 3)).add(_v.set(rand(-0.5, 0.5), rand(0.3, 1.1), rand(-0.5, 0.5)));
+        this.fx.sprite(Shape.Smoke, pos, { life: rand(0.5, 0.95), size: rand(0.2, 0.34), grow: 1.9, color: 0x7c86ab, vel: _w, drag: 2.6, delay: 0.05 + i * 0.02 });
+      }
+    } else if (Math.random() < 0.35) {
+      this.fx.sprite(Shape.Smoke, pos, { life: 0.4, size: 0.14, grow: 1.8, color: 0x8c96ba, vel: _w.set(0, 1, 0), drag: 1 });
+    }
+    // The casing leaves sideways from the breech.
+    const c = heavy ? 0.13 : 0.075;
+    _v.copy(pos).addScaledVector(dir, heavy ? -1.9 : -1.1);
+    _w.set(-dir.z * rand(1.2, 2.2), rand(2.4, 3.6), dir.x * rand(1.2, 2.2));
+    this.fx.chunk(_v, _w, 0xffc24a, [c * 2, c, c], floor, heavy ? 1.6 : 0.9);
+  }
+
+  /** Bullet hit. Armoured targets shed no chips: the round skips off in a long hot streak. */
+  impact(pos: THREE.Vector3, color: number, armored: boolean, floor: number): void {
+    this.fx.sprite(Shape.Star, pos, { life: 0.09, size: armored ? 0.5 : 0.42, color: armored ? 0xffb347 : color, dir: _w.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)) });
+    const streaks = armored ? 2 : 3;
+    for (let i = 0; i < streaks; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = armored ? rand(9, 14) : rand(3, 6);
+      _w.set(Math.cos(a) * sp, rand(0.25, 0.7) * sp, Math.sin(a) * sp);
+      this.fx.sprite(Shape.Streak, pos, { life: armored ? 0.2 : 0.17, size: armored ? 0.8 : 0.4, color: armored ? 0xffb347 : color, vel: _w, gravity: armored ? 6 : 14 });
+    }
+    if (!armored && Math.random() < 0.6) {
+      this.fx.chunk(pos, _w.set(rand(-2.5, 2.5), rand(2, 4), rand(-2.5, 2.5)), color, [0.1, 0.06, 0.08], floor, 0.55);
+    }
+  }
+
+  /** Forked lightning between two points. */
+  lightning(a: THREE.Vector3, b: THREE.Vector3, color: number, width = 0.09, life = 0.28): void {
+    this.fx.bolt(a, b, color, width, life);
+  }
+
+  /** Electric strike landing on a target: a star and a few streaks. */
+  zap(pos: THREE.Vector3, color: number): void {
+    this.fx.sprite(Shape.Star, pos, { life: 0.16, size: 0.6, color, dir: _w.set(1, 1, 0) });
+    this.sparks(pos, 3, color, 3);
+  }
+
+  /** Small arcs crawling over a disabled structure. */
+  crackle(pos: THREE.Vector3, radius: number, color: number): void {
+    const a = Math.random() * Math.PI * 2;
+    const b = a + rand(0.8, 2.2);
+    _v.set(pos.x + Math.cos(a) * radius, pos.y + rand(0.2, 1.5), pos.z + Math.sin(a) * radius);
+    _w.set(pos.x + Math.cos(b) * radius, pos.y + rand(0.2, 1.5), pos.z + Math.sin(b) * radius);
+    this.fx.bolt(_v, _w, color, 0.055, 0.14);
+  }
+
+  setHome(at: THREE.Vector3): void {
+    this.home.copy(at);
+  }
+
+  /** Credits popping out of a kill and flying home. */
+  dropCoins(pos: THREE.Vector3, count: number, floor: number): void {
+    this.coins.drop(pos, count, floor, this.home);
+  }
+
+  /** Square pixels drifting up from around a point. */
+  motes(pos: THREE.Vector3, n: number, color: number, radius: number, rise: number, life = 0.8): void {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.sqrt(Math.random()) * radius;
+      _v.set(pos.x + Math.cos(a) * r, pos.y, pos.z + Math.sin(a) * r);
+      this.fx.sprite(Shape.Mote, _v, { life: life * rand(0.6, 1.2), size: rand(0.05, 0.1), color, vel: _w.set(rand(-0.4, 0.4), rise * rand(0.6, 1.2), rand(-0.4, 0.4)), drag: 0.5 });
+    }
+  }
+
+  /** One lick of flame, with the odd ember and curl of smoke. `severity` runs 0..1. */
+  burn(pos: THREE.Vector3, severity: number): void {
+    const a = Math.random() * Math.PI * 2;
+    const r = rand(0.15, 0.6);
+    _v.set(pos.x + Math.cos(a) * r, pos.y + rand(0, 0.5), pos.z + Math.sin(a) * r);
+    if (Math.random() < severity) {
+      this.fx.sprite(Shape.Fire, _v, { life: rand(0.45, 0.8), size: rand(0.32, 0.5) * (0.7 + severity * 0.5), grow: 0.4, color: 0xff8a2a, vel: _w.set(rand(-0.2, 0.2), rand(1.5, 2.6), rand(-0.2, 0.2)) });
+      if (Math.random() < 0.35) this.motes(_v.clone(), 1, 0xffa040, 0.2, 2.6, 0.9);
+    }
+    if (Math.random() < 0.3) {
+      _v.y += 0.9;
+      this.fx.sprite(Shape.Smoke, _v, { life: rand(0.8, 1.4), size: rand(0.16, 0.26), grow: 2, color: severity > 0 ? 0x4a4f70 : 0x7a84a8, vel: _w.set(rand(0.1, 0.5), rand(1.1, 1.7), rand(-0.2, 0.2)), drag: 0.4, delay: rand(0, 0.1) });
+    }
+  }
+
+  /** A unit coming apart into light as it cloaks, or snapping together as it is revealed. */
+  dissolve(pos: THREE.Vector3, height: number, radius: number, color: number, appearing: boolean): void {
+    const n = Math.round(14 + radius * 16);
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const out = _w.set(Math.cos(a), rand(-0.3, 0.5), Math.sin(a)).multiplyScalar(rand(0.6, 2.4));
+      const life = rand(0.3, 0.65);
+      _v.set(pos.x + Math.cos(a) * radius * 0.6, pos.y + Math.random() * height, pos.z + Math.sin(a) * radius * 0.6);
+      if (appearing) {
+        // Start scattered and fly inwards.
+        _v.addScaledVector(out, life);
+        out.negate();
+      }
+      this.fx.sprite(Shape.Mote, _v, { life, size: rand(0.06, 0.12), color: i % 4 ? color : 0xffffff, vel: out });
+    }
+    _v.set(pos.x, pos.y + height * 0.5, pos.z);
+    this.fx.sprite(Shape.Star, _v, { life: 0.18, size: 0.5 + radius, color, dir: _w.set(1, 0, 0), delay: appearing ? 0.3 : 0 });
+  }
+
+  /** Overcharge aura: energy streaming up off a structure's rim. */
+  aura(pos: THREE.Vector3, color: number): void {
+    const a = Math.random() * Math.PI * 2;
+    _v.set(pos.x + Math.cos(a) * 0.85, pos.y + 0.25, pos.z + Math.sin(a) * 0.85);
+    if (Math.random() < 0.15) this.fx.sprite(Shape.Mote, _v, { life: 0.5, size: 0.11, color, vel: _w.set(0, rand(2.2, 3.4), 0) });
+    else this.fx.sprite(Shape.Mote, _v, { life: rand(0.5, 0.9), size: rand(0.05, 0.085), color, vel: _w.set(0, rand(1.2, 2.2), 0) });
+  }
+
+  /** Upgrade: light rushes in from all sides, then a shock races out along the floor. */
+  floorShock(pos: THREE.Vector3, color: number, tier: number): void {
+    const at = pos.clone();
+    const n = 10 + tier * 3;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      const dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+      const r = rand(2.2, 3);
+      this.fx.sprite(Shape.Streak, _v.copy(at).addScaledVector(dir, r).setY(rand(0.5, 1.6)), { life: 0.22, size: 0.7, color, vel: _w.copy(dir).multiplyScalar(-r / 0.26) });
+    }
+    this.queue.push({
+      t: 0.22,
+      run: () => {
+        for (let i = 0; i < n; i++) {
+          const a = ((i + 0.5) / n) * Math.PI * 2;
+          const dir = _w.set(Math.cos(a), 0, Math.sin(a));
+          _v.copy(at).setY(0.15).addScaledVector(dir, 0.9);
+          this.fx.sprite(Shape.Smoke, _v, { life: rand(0.35, 0.55), size: 0.16 + tier * 0.03, grow: 1.6, color: DUST, vel: dir.multiplyScalar(4 + tier), drag: 4 });
+        }
+        this.motes(at.clone().setY(0.4), 10 + tier * 6, tier >= 3 ? 0xffd36b : color, 0.9, 3.4, 1);
+      },
+    });
+  }
+
+  /** One raindrop landing. */
+  splash(pos: THREE.Vector3): void {
+    for (let i = 0; i < 2; i++) {
+      this.fx.sprite(Shape.Mote, pos, { life: 0.2, size: 0.045, color: 0x9fc0ff, vel: _w.set(rand(-1.2, 1.2), rand(1.2, 2), rand(-1.2, 1.2)), gravity: 14 });
+    }
+  }
+
+  /** A dome breaking into flying plates. */
+  shatter(pos: THREE.Vector3, radius: number, color: number): void {
+    for (let i = 0; i < 46; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const y = Math.random();
+      const flat = Math.sqrt(1 - y * y);
+      _w.set(Math.cos(a) * flat, y, Math.sin(a) * flat);
+      _v.copy(pos).addScaledVector(_w, radius);
+      const k = rand(0.22, 0.46);
+      this.fx.chunk(_v, _w.multiplyScalar(rand(1, 3.5)), i % 4 ? color : 0xffffff, [k, 0.05, k], 0, rand(0.6, 1.1));
+    }
+    this.shockwave(pos, radius * 1.25, color, 0.45);
   }
 
   ring(pos: THREE.Vector3, radius: number, color: number, duration = 0.6): void {
@@ -219,15 +404,25 @@ export class Effects {
     }
   }
 
+  /** Points have a fixed pixel size under an orthographic camera, so zoom is applied here. */
+  setPointScale(pixelsPerUnit: number): void {
+    this.sparkMat.size = 0.13 * pixelsPerUnit;
+  }
+
+  /** Unit vector towards the camera, used to turn ribbons to face it. */
+  setView(toCamera: THREE.Vector3): void {
+    this.fx.setView(toCamera);
+  }
+
   update(dt: number): void {
-    for (const b of this.blasts) {
-      if (b.life <= 0) continue;
-      b.life -= dt;
-      const t = 1 - b.life / b.max;
-      b.mesh.scale.setScalar(b.size * (0.3 + t * 0.9));
-      (b.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - t) * 0.9;
-      if (b.life <= 0) b.mesh.visible = false;
+    if (this.queue.length) {
+      for (const q of this.queue) q.t -= dt;
+      const due = this.queue.filter((q) => q.t <= 0);
+      this.queue = this.queue.filter((q) => q.t > 0);
+      for (const q of due) q.run();
     }
+    this.coins.update(dt, this.home);
+    this.fx.update(dt);
     for (const r of this.rings) {
       if (r.life <= 0) continue;
       r.life -= dt;
@@ -272,15 +467,6 @@ export class Effects {
       p.sprite.material.opacity = t < 0.7 ? 1 : Math.max(0, 1 - (t - 0.7) / 0.3);
       if (p.life <= 0) p.sprite.visible = false;
     }
-    for (const s of this.smoke) {
-      if (s.life <= 0) continue;
-      s.life -= dt;
-      const t = 1 - s.life / s.max;
-      s.sprite.position.y += s.vy * dt;
-      s.sprite.scale.setScalar(s.size * (0.6 + t * 1.6));
-      s.sprite.material.opacity = Math.max(0, (1 - t) * 0.55);
-      if (s.life <= 0) s.sprite.visible = false;
-    }
     for (const s of this.shock) {
       if (s.life <= 0) continue;
       s.life -= dt;
@@ -296,10 +482,6 @@ export class Effects {
       this.sparkPos[k * 3]! += this.sparkVel[k * 3]! * dt;
       this.sparkPos[k * 3 + 1] = Math.max(0.05, this.sparkPos[k * 3 + 1]! + this.sparkVel[k * 3 + 1]! * dt);
       this.sparkPos[k * 3 + 2]! += this.sparkVel[k * 3 + 2]! * dt;
-      const fade = Math.max(0, Math.min(1, this.sparkLife[k]! * 2));
-      this.sparkCol[k * 3]! *= 0.97 + 0.03 * fade;
-      this.sparkCol[k * 3 + 1]! *= 0.95 + 0.05 * fade;
-      this.sparkCol[k * 3 + 2]! *= 0.95 + 0.05 * fade;
       if (this.sparkLife[k]! <= 0) this.sparkPos[k * 3 + 1] = -999;
     }
     this.sparkGeo.attributes.position!.needsUpdate = true;

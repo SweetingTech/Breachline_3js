@@ -1,6 +1,6 @@
 # BREACHLINE: Autonomous Defense
 
-A tactical sci-fi tower defense game built with Three.js and TypeScript. You defend the Meridian Research Annex against **The Incursion**, an adaptive machine intelligence. Your towers aren't standalone guns. They are nodes in a distributed defense network, so the shape of that network matters as much as the firepower.
+A tactical sci-fi tower defense game in a 2.5D isometric style, built with Three.js and TypeScript. You defend the Meridian Research Annex against **The Incursion**, an adaptive machine intelligence. Your towers aren't standalone guns. They are nodes in a distributed defense network, so the shape of that network matters as much as the firepower.
 
 > You don't just design the defense. You architect it.
 
@@ -75,15 +75,17 @@ Every structure has three upgrade tiers. Each tier visibly changes the model (ar
 
 **Credits and early calls:** every kill pays credits on the spot (shown as floating +N popups). Once the current wave has fully deployed, the launch button becomes **Call Next Wave** and pays a bonus for starting the next wave early.
 
+**Reading the battlefield:** damaged structures smoke, then burn. Overcharged ones stream blue energy, and stunned ones crackle. Embers rise when the core is below half integrity. Some waves bring rain, which you can turn off in Settings.
+
 **Difficulty:** Easy, Medium or Hard.
 
-**Graphics and performance:** PBR materials with procedural normal and roughness maps, image-based lighting, ambient occlusion (High), bloom and SMAA. Rendering is capped at 60 fps, and the game automatically lowers graphics quality if the frame rate stays low while you're playing (not while the window is in the background). Change quality any time in Settings: Low, Medium (default) or High.
+**Graphics and performance:** true isometric projection with cel-shaded models, ink outlines, bloom and SMAA (Medium and High), plus ambient occlusion on High. Rendering is capped at 60 fps, and the game automatically lowers graphics quality if the frame rate stays low while you're playing (not while the window is in the background). Change quality any time in Settings: Low, Medium (default) or High.
 
 ## Controls
 
 | Action | Input |
 | --- | --- |
-| Pan / rotate / zoom / tilt | WASD or right-drag · Q/E or middle-drag · wheel · R/F |
+| Pan / rotate 90° / zoom | WASD or right-drag · Q/E or middle-drag · wheel |
 | Build | 1–8, then click (hold Shift to keep building) |
 | Select, cancel | Left-click · Esc or right-click |
 | Upgrade / sell / cycle directive | U · X · T |
