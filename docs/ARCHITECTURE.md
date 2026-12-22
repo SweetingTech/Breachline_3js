@@ -17,7 +17,7 @@ src/
     adaptation.ts   Incursion doctrine analysis and counter-unit planning
     economy.ts      Credits, munitions, processing, rewards
     rng.ts          Seeded PRNG (the sim never calls Math.random)
-  render/       Three.js presentation: scene.ts, models.ts, effects.ts, camera.ts, textures.ts
+  render/       Three.js presentation: scene.ts, models.ts, effects.ts, pixelfx.ts, pickups.ts, weather.ts, shield.ts, camera.ts, outline.ts, textures.ts
   ui/           DOM tactical interface (hud.ts), tutorial (tutorial.ts), styles.css
   input/        Keyboard and mouse to semantic commands
   audio/        Web Audio procedural SFX and ambience
@@ -55,10 +55,28 @@ install.sh      macOS / Linux quick install
 - Static scenery and the static parts of each tower are merged per material (`mergeStatic`), which keeps draw calls down. Shadows are re-rendered at 20 Hz rather than every frame.
 - `main.ts` caps rendering at 60 fps. Adaptive quality takes the median frame time over 120 frames and steps quality down (High → Medium → Low) if it stays above 28 ms. It skips samples while the page is hidden or unfocused and ignores single long stalls, because browsers throttle frame callbacks in the background.
 - Health and shield bars, projectiles, drones and enemy fields are also instanced.
-- Projectiles reuse objects from a free list. Effects come from fixed pools of blasts, rings and flashes, plus a ring-buffer particle system.
+- Projectiles reuse objects from a free list. Effects use fixed ring buffers (1,000 sprites, 400 chunks, 64 bolts, 40 scorch marks), each drawn in one call. Under load the oldest particle is recycled.
 - The spatial hash serves every range query.
 
-**8. Content is data.** Towers (stats and upgrade mods), enemies, bosses (base kind, stat multipliers and optional abilities), waves (spawn groups and a boss id), maps (ASCII layouts) and difficulties are plain objects, so new content needs no code changes. Boss abilities (summon, haste, regen, EMP, shield aura, cloak, jamming, link cutting, siege) are interpreted by `World.updateBoss`.
+**8. The view is a true isometric projection.**
+- `CameraRig` is an orthographic camera at a fixed 35.26° elevation. Its heading snaps to the four diagonals. Zoom changes the frustum size, not the distance.
+- Hulls use `MeshToonMaterial` with one shared stepped ramp. The sun and rim light turn with the camera, so tops, left faces and right faces keep the same tones from every heading.
+- `OutlinePass` draws ink lines and corner highlights from the scene pass's own depth buffer. Orthographic depth is linear, so flat faces have a zero second derivative and no extra geometry pass is needed. It must run directly after the `RenderPass`. Low quality skips the composer, so it has no outlines.
+- Roads are drawn 0.22 units below the build plates. This is visual only: the sim is still flat, and `groundAt` lowers ground units to match.
+- Placement picks the ground tile (`pick`). Selection first tests a box around each structure (`pickObject`), because tall structures cover the tiles behind them.
+- Orthographic points aren't scaled by distance, so `syncView` sets particle sizes from the zoom level each frame.
+
+**9. Combat effects are drawn as pixel art.**
+- `effects.ts` decides what each game event looks like. `pixelfx.ts` draws the pieces: sprites, tumbling chunks, scorch decals and lightning ribbons.
+- Sprite shapes are cut in the shader on a fixed world-space pixel grid with stepped colours. They end by dithering away, not by fading.
+- Solid effect pixels are written with zero alpha, which tells `OutlinePass` to skip the ink lines of whatever is behind them. Their materials must therefore use `NoBlending`.
+- `shield.ts` draws the Bastion dome. All shading is constant per hex cell, and forming, ripples and collapse are read from the shield pool and `shieldHit` events.
+- Ongoing effects (burning, overcharge auras, embers) are emitted at a rate per second, scaled by frame time, so they look the same at any frame rate.
+- `syncStealth` in `scene.ts` compares each cloaking enemy with the previous frame to spot cloak and reveal, with a cooldown because detectors can flip it quickly. It also records the afterimage poses of sprinting bosses.
+- `weather.ts` moves rain entirely in the vertex shader, wrapping drops inside a box around the view. Rain falls on waves 4–6 and 13–15, and players can turn it off in Settings.
+- Effects only read the simulation. Coins are decoration: credits are paid the moment the enemy dies. The visual ideas come from Sprite Fusion's open source pixel art VFX library; no code or assets were copied.
+
+**10. Content is data.** Towers (stats and upgrade mods), enemies, bosses (base kind, stat multipliers and optional abilities), waves (spawn groups and a boss id), maps (ASCII layouts) and difficulties are plain objects, so new content needs no code changes. Boss abilities (summon, haste, regen, EMP, shield aura, cloak, jamming, link cutting, siege) are interpreted by `World.updateBoss`.
 
 ## Data flow per frame
 

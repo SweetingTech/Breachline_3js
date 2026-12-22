@@ -786,6 +786,7 @@ export class Hud {
         <label>Mute audio</label><input type="checkbox" data-k="muted" />
         <label>Edge-of-screen panning</label><input type="checkbox" data-k="edgePan" />
         <label>Show enemy route flow</label><input type="checkbox" data-k="showPaths" />
+        <label>Weather (rain)</label><input type="checkbox" data-k="weather" />
         <label>Tutorial</label><button class="btn" data-go="resettut">${st.tutorialDone ? 'Show again next deploy' : 'Will show on next deploy'}</button>
       </div>
       <div class="menu-actions"><button class="btn primary" data-go="back">Back</button></div>`,
@@ -811,9 +812,8 @@ export class Hud {
   showHelp(back?: () => void): void {
     const rows: [string, string][] = [
       ['Pan camera', 'WASD / Arrows / Right-drag'],
-      ['Rotate', 'Q / E / Middle-drag'],
+      ['Rotate 90°', 'Q / E / Middle-drag'],
       ['Zoom', 'Mouse wheel'],
-      ['Tilt', 'R / F'],
       ['Build structure', '1 – 8, then click'],
       ['Keep building', 'Shift + click'],
       ['Cancel / deselect', 'Esc / Right-click'],

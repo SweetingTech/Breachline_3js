@@ -56,12 +56,12 @@ class Game {
     });
     this.input = new Input(viewport, {
       onKey: (code, e) => this.onKey(code, e),
-      onPointerMove: (x, y) => (this.hoverTile = x < 0 || !this.world ? null : this.renderer.pick(x, y)),
+      onPointerMove: (x, y) => (this.hoverTile = x < 0 || !this.world ? null : this.pickAt(x, y)),
       onLeftClick: (x, y, shift) => this.onClick(x, y, shift),
       onRightClick: () => this.cancel(),
       onPan: (dx, dz) => this.renderer.rig.pan(dx, dz),
+      onDragPan: (dx, dy) => this.renderer.rig.panPixels(dx, dy, viewport.clientHeight),
       onRotate: (d) => this.renderer.rig.rotate(d),
-      onTilt: (d) => this.renderer.rig.tilt(d),
       onZoom: (f) => this.renderer.rig.zoom(f),
     });
     this.input.edgePan = this.settings.edgePan;
@@ -94,7 +94,7 @@ class Game {
     this.attract = true;
     this.renderer.load(w);
     this.hud.bind(w);
-    this.renderer.rig.distance = 40;
+    this.renderer.rig.viewSize = 27;
     w.launchWave();
   }
 
@@ -110,7 +110,7 @@ class Game {
     this.selectedId = -1;
     this.directiveChanged = false;
     this.renderer.load(this.world);
-    this.renderer.rig.distance = 60;
+    this.renderer.rig.viewSize = 49;
     this.hud.bind(this.world);
     this.hud.closeScreens();
     this.hud.setGameUiVisible(true);
@@ -147,12 +147,11 @@ class Game {
       },
       newGame: (d: Difficulty, t: boolean) => this.newGame(d, t),
       applySettings: (s: Settings) => {
-        const qualityChanged = s.quality !== this.settings.quality;
         this.settings = s;
         this.persistence.saveSettings(s);
         this.applyAudioSettings();
         this.input.edgePan = s.edgePan;
-        if (qualityChanged) this.renderer.applyQuality(s.quality);
+        this.renderer.applyQuality(s.quality);
       },
       toggleNetwork: () => (this.showNetwork = !this.showNetwork),
       togglePaths: () => {
@@ -218,10 +217,15 @@ class Game {
     else this.selectedId = -1;
   }
 
+  /** Placement aims at ground tiles; selection aims at whatever is drawn under the pointer. */
+  private pickAt(x: number, y: number): { x: number; y: number } | null {
+    return this.buildKind ? this.renderer.pick(x, y) : this.renderer.pickObject(x, y);
+  }
+
   private onClick(x: number, y: number, shift: boolean): void {
     if (!this.playing) return;
     const w = this.world!;
-    const t = this.renderer.pick(x, y);
+    const t = this.pickAt(x, y);
     if (!t) return;
     if (this.buildKind) {
       const chk = w.canBuild(this.buildKind, t.x, t.y);
@@ -283,6 +287,12 @@ class Game {
         break;
       case 'BracketRight':
         this.speed = Math.min(3, this.speed + 1);
+        break;
+      case 'KeyQ':
+        this.renderer.rig.rotate(1);
+        break;
+      case 'KeyE':
+        this.renderer.rig.rotate(-1);
         break;
       case 'KeyN':
         this.showNetwork = !this.showNetwork;
@@ -382,7 +392,7 @@ class Game {
         // Keep the menu backdrop alive forever.
         if (w.phase === 'build') w.launchWave();
         if (w.phase === 'defeat' || w.phase === 'victory') this.startAttract();
-        this.renderer.rig.rotate(dt * 0.05);
+        this.renderer.rig.focus(Math.sin(now / 9000) * 7, Math.cos(now / 13000) * 5);
         this.renderer.handleEvents(events);
       } else {
         this.renderer.handleEvents(events);
@@ -398,6 +408,7 @@ class Game {
         selectedId: this.playing ? this.selectedId : -1,
         showNetwork: this.showNetwork,
         showPaths: this.settings.showPaths,
+        weather: this.settings.weather,
       });
       if (!this.attract) {
         const g = w.grid;

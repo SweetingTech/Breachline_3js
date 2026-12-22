@@ -8,6 +8,7 @@ export interface Settings {
   muted: boolean;
   edgePan: boolean;
   showPaths: boolean;
+  weather: boolean;
   tutorialDone: boolean;
 }
 
@@ -26,6 +27,7 @@ export const DEFAULT_SETTINGS: Settings = {
   muted: false,
   edgePan: false,
   showPaths: true,
+  weather: true,
   tutorialDone: false,
 };
 

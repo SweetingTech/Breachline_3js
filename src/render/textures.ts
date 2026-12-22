@@ -5,205 +5,101 @@ import type { Vec2 } from '../sim/types';
 /** World units per sim tile. */
 export const TILE = 2;
 
-/** Procedural PBR texture generation (albedo / normal / roughness) — no external assets. */
+/** Procedural texture generation in a flat, tile-art style. No external assets. */
 
 function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
-  return [c, c.getContext('2d', { willReadFrequently: true })!];
+  return [c, c.getContext('2d')!];
 }
 
-/** Deterministic hash-based value noise. */
+/** Deterministic per-tile hash in 0..1. */
 function hash(x: number, y: number, seed: number): number {
   let h = (x * 374761393 + y * 668265263 + seed * 2147483647) | 0;
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
 }
-function valueNoise(x: number, y: number, seed: number): number {
-  const xi = Math.floor(x);
-  const yi = Math.floor(y);
-  const xf = x - xi;
-  const yf = y - yi;
-  const u = xf * xf * (3 - 2 * xf);
-  const v = yf * yf * (3 - 2 * yf);
-  const a = hash(xi, yi, seed);
-  const b = hash(xi + 1, yi, seed);
-  const c = hash(xi, yi + 1, seed);
-  const d = hash(xi + 1, yi + 1, seed);
-  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
-}
-export function fbm(x: number, y: number, seed: number, octaves = 4): number {
-  let amp = 0.5;
-  let f = 1;
-  let sum = 0;
-  for (let i = 0; i < octaves; i++) {
-    sum += amp * valueNoise(x * f, y * f, seed + i * 17);
-    f *= 2;
-    amp *= 0.5;
-  }
-  return sum;
-}
-
-/** Converts a height field (0..1) to a tangent-space normal map. */
-function normalFromHeight(height: Float32Array, w: number, h: number, strength: number, wrap: boolean): THREE.DataTexture {
-  const data = new Uint8Array(w * h * 4);
-  const at = (x: number, y: number) => {
-    if (wrap) {
-      x = (x + w) % w;
-      y = (y + h) % h;
-    } else {
-      x = Math.max(0, Math.min(w - 1, x));
-      y = Math.max(0, Math.min(h - 1, y));
-    }
-    return height[y * w + x]!;
-  };
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const dx = (at(x + 1, y) - at(x - 1, y)) * strength;
-      const dy = (at(x, y + 1) - at(x, y - 1)) * strength;
-      const len = Math.hypot(dx, dy, 1);
-      const i = (y * w + x) * 4;
-      data[i] = ((-dx / len) * 0.5 + 0.5) * 255;
-      data[i + 1] = ((dy / len) * 0.5 + 0.5) * 255;
-      data[i + 2] = ((1 / len) * 0.5 + 0.5) * 255;
-      data[i + 3] = 255;
-    }
-  }
-  const t = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
-  t.wrapS = t.wrapT = wrap ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
-  t.generateMipmaps = true;
-  t.minFilter = THREE.LinearMipmapLinearFilter;
-  t.magFilter = THREE.LinearFilter;
-  t.anisotropy = 8;
-  t.needsUpdate = true;
-  return t;
-}
-
-function greyTexture(values: Float32Array, w: number, h: number, wrap: boolean): THREE.DataTexture {
-  const data = new Uint8Array(w * h * 4);
-  for (let i = 0; i < w * h; i++) {
-    const v = Math.max(0, Math.min(255, values[i]! * 255));
-    data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = v;
-    data[i * 4 + 3] = 255;
-  }
-  const t = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
-  t.wrapS = t.wrapT = wrap ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
-  t.generateMipmaps = true;
-  t.minFilter = THREE.LinearMipmapLinearFilter;
-  t.anisotropy = 8;
-  t.needsUpdate = true;
-  return t;
-}
-
-export interface PbrSet {
-  map: THREE.Texture;
-  normalMap: THREE.Texture;
-  roughnessMap: THREE.Texture;
+let toonRamp: THREE.DataTexture | null = null;
+/** Stepped light ramp shared by every cel-shaded material: shade, side, front and top tones. */
+export function toonGradient(): THREE.DataTexture {
+  if (toonRamp) return toonRamp;
+  // Indexed by N.L * 0.5 + 0.5, so the first half is surfaces facing away from the light.
+  const steps = new Uint8Array([40, 40, 50, 60, 120, 150, 185, 255]);
+  toonRamp = new THREE.DataTexture(steps, steps.length, 1, THREE.RedFormat);
+  toonRamp.minFilter = toonRamp.magFilter = THREE.NearestFilter;
+  toonRamp.needsUpdate = true;
+  return toonRamp;
 }
 
 /**
- * The battlefield floor: bevelled concrete plates (the build grid), wet asphalt roads with puddles,
- * hazard trim, lane markings, gravel on blocked ground.
+ * The battlefield floor as isometric tile art: a two-tone checker of bevelled plates (the build
+ * grid), dark roads with hazard trim and lane markings, and gravel under blocked terrain.
  */
-export function battlefieldMaps(grid: Grid, roads: Vec2[][]): PbrSet {
+export function battlefieldTexture(grid: Grid, roads: Vec2[][]): THREE.CanvasTexture {
   const px = 64;
-  const W = grid.width * px;
-  const H = grid.height * px;
-  const [c, g] = canvas(W, H);
-  const img = g.createImageData(W, H);
-  const height = new Float32Array(W * H);
-  const rough = new Float32Array(W * H);
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const tx = Math.floor(x / px);
-      const ty = Math.floor(y / px);
-      const lx = x - tx * px;
-      const ly = y - ty * px;
-      const t = grid.tile(tx, ty);
-      const i = y * W + x;
-      const n = fbm(x / 22, y / 22, 3);
-      const fine = valueNoise(x / 2.5, y / 2.5, 9);
-      let r: number;
-      let gC: number;
-      let b: number;
-      let hgt: number;
-      let ro: number;
+  const [c, g] = canvas(grid.width * px, grid.height * px);
+  for (let y = 0; y < grid.height; y++) {
+    for (let x = 0; x < grid.width; x++) {
+      const X = x * px;
+      const Y = y * px;
+      const t = grid.tile(x, y);
+      const speckle = (n: number, color: string, size: number) => {
+        g.fillStyle = color;
+        for (let i = 0; i < n; i++) g.fillRect(X + hash(x, y, 50 + i) * (px - size), Y + hash(x, y, 90 + i) * (px - size), size, size);
+      };
       if (t === Tile.Road || t === Tile.Core) {
-        // Asphalt with aggregate and wet puddles.
-        const base = 26 + n * 18 + fine * 10;
-        r = base;
-        gC = base + 2;
-        b = base + 6;
-        hgt = 0.3 + fine * 0.15 + n * 0.1;
-        const puddle = fbm(x / 70 + 13, y / 70 + 7, 21, 3);
-        ro = puddle > 0.58 ? 0.08 : 0.72 - fine * 0.1;
-        if (puddle > 0.58) {
-          r *= 0.7;
-          gC *= 0.7;
-          b *= 0.75;
-          hgt = 0.3;
-        }
+        g.fillStyle = '#2b2f45';
+        g.fillRect(X, Y, px, px);
+        speckle(5, '#343a54', 5);
+        speckle(3, '#242840', 6);
       } else if (t === Tile.Blocked) {
-        const base = 30 + fine * 30 + n * 14;
-        r = base;
-        gC = base;
-        b = base + 2;
-        hgt = fine * 0.6 + n * 0.3;
-        ro = 0.95;
+        g.fillStyle = '#4a4f63';
+        g.fillRect(X, Y, px, px);
+        speckle(8, '#5b6178', 6);
+        speckle(6, '#3b4053', 5);
       } else {
-        // Concrete plate with bevelled edges and a seam — this is the visible build grid.
-        const edge = Math.min(lx, ly, px - 1 - lx, px - 1 - ly);
-        const bevel = Math.min(1, edge / 5);
-        const stain = fbm(x / 40 + tx, y / 40 + ty, 5, 3);
-        const base = 72 + n * 26 + fine * 10 - stain * 18 + (hash(tx, ty, 2) - 0.5) * 14;
-        r = base;
-        gC = base + 3;
-        b = base + 8;
-        hgt = 0.55 * bevel + 0.45 + fine * 0.05;
-        if (edge < 2) {
-          r = gC = b = 18;
-          hgt = 0;
+        const light = (x + y) % 2 === 0;
+        g.fillStyle = '#3d4a6b';
+        g.fillRect(X, Y, px, px);
+        g.fillStyle = light ? '#7f8fb3' : '#7181a6';
+        g.fillRect(X + 1, Y + 1, px - 2, px - 2);
+        // Lit and shaded bevel lines make each plate read as a raised block.
+        g.fillStyle = light ? '#98a8cb' : '#8b9bc0';
+        g.fillRect(X + 1, Y + 1, px - 2, 3);
+        g.fillRect(X + 1, Y + 1, 3, px - 2);
+        g.fillStyle = '#5c6b90';
+        g.fillRect(X + 1, Y + px - 4, px - 2, 3);
+        g.fillRect(X + px - 4, Y + 1, 3, px - 2);
+        const deco = hash(x, y, 8);
+        if (deco > 0.86) {
+          // Vent grille.
+          g.fillStyle = '#53618a';
+          for (let k = 0; k < 4; k++) g.fillRect(X + 18, Y + 19 + k * 7, 28, 3);
+        } else if (deco > 0.74) {
+          // Service hatch.
+          g.strokeStyle = '#5c6b90';
+          g.lineWidth = 2;
+          g.strokeRect(X + 17, Y + 17, 30, 30);
         }
-        // Bolts in the plate corners.
-        for (const [cx, cy] of [[8, 8], [px - 9, 8], [8, px - 9], [px - 9, px - 9]]) {
-          const d = Math.hypot(lx - cx!, ly - cy!);
-          if (d < 3) {
-            hgt = 1;
-            r = gC = b = 95;
-          }
-        }
-        // Inset service panel on some plates.
-        if (hash(tx, ty, 8) > 0.7 && lx > 20 && lx < 44 && ly > 20 && ly < 44) {
-          const e2 = Math.min(lx - 20, ly - 20, 44 - lx, 44 - ly);
-          if (e2 < 1.5) hgt -= 0.25;
-        }
-        ro = 0.62 + fine * 0.2 - (stain > 0.6 ? 0.2 : 0);
       }
-      img.data[i * 4] = r;
-      img.data[i * 4 + 1] = gC;
-      img.data[i * 4 + 2] = b;
-      img.data[i * 4 + 3] = 255;
-      height[i] = hgt;
-      rough[i] = ro;
     }
   }
-  g.putImageData(img, 0, 0);
   // Paint: hazard trim along road edges and lane markings.
   for (let y = 0; y < grid.height; y++) {
     for (let x = 0; x < grid.width; x++) {
       if (!grid.isRoad(x, y)) continue;
       const X = x * px;
       const Y = y * px;
-      const e = 5;
+      const e = 6;
       const stripes = (sx: number, sy: number, w: number, h: number) => {
-        g.fillStyle = '#c99312';
+        g.fillStyle = '#ffb52e';
         g.fillRect(sx, sy, w, h);
-        g.fillStyle = '#111';
+        g.fillStyle = '#23243a';
         const horiz = w > h;
-        for (let k = 0; k < (horiz ? w : h); k += 12) {
-          if (horiz) g.fillRect(sx + k, sy, 5, h);
-          else g.fillRect(sx, sy + k, w, 5);
+        for (let k = 0; k < px; k += 16) {
+          if (horiz) g.fillRect(sx + k, sy, 7, h);
+          else g.fillRect(sx, sy + k, w, 7);
         }
       };
       if (!grid.isRoad(x, y - 1)) stripes(X, Y, px, e);
@@ -212,9 +108,9 @@ export function battlefieldMaps(grid: Grid, roads: Vec2[][]): PbrSet {
       if (!grid.isRoad(x + 1, y)) stripes(X + px - e, Y, e, px);
     }
   }
-  g.strokeStyle = 'rgba(230,230,220,0.55)';
-  g.lineWidth = 3;
-  g.setLineDash([16, 18]);
+  g.strokeStyle = 'rgba(214,224,255,0.6)';
+  g.lineWidth = 4;
+  g.setLineDash([16, 16]);
   for (const r of roads) {
     g.beginPath();
     r.forEach((p, i) => (i === 0 ? g.moveTo(Math.max(0, p.x) * px, p.y * px) : g.lineTo(p.x * px, p.y * px)));
@@ -224,51 +120,30 @@ export function battlefieldMaps(grid: Grid, roads: Vec2[][]): PbrSet {
   const map = new THREE.CanvasTexture(c);
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 8;
-  return { map, normalMap: normalFromHeight(height, W, H, 3.5, false), roughnessMap: greyTexture(rough, W, H, false) };
+  return map;
 }
 
-let hullCache: PbrSet | null = null;
-/** Tileable hull plating: panel seams, rivets, wear. */
-export function hullMaps(): PbrSet {
+let hullCache: THREE.CanvasTexture | null = null;
+/** Tileable hull plating: flat panels separated by thin seams. */
+export function hullTexture(): THREE.CanvasTexture {
   if (hullCache) return hullCache;
-  const S = 256;
-  const [c, g] = canvas(S, S);
-  const img = g.createImageData(S, S);
-  const height = new Float32Array(S * S);
-  const rough = new Float32Array(S * S);
-  const panels = [
-    [0, 0, 128, 128],
-    [128, 0, 128, 64],
-    [128, 64, 128, 64],
-    [0, 128, 96, 128],
-    [96, 128, 160, 128],
+  const [c, g] = canvas(256, 256);
+  g.fillStyle = '#a9adb8';
+  g.fillRect(0, 0, 256, 256);
+  const panels: [number, number, number, number, string][] = [
+    [0, 0, 128, 128, '#ffffff'],
+    [128, 0, 128, 64, '#eceef4'],
+    [128, 64, 128, 64, '#f8f9fc'],
+    [0, 128, 96, 128, '#f1f2f7'],
+    [96, 128, 160, 128, '#ffffff'],
   ];
-  for (let y = 0; y < S; y++) {
-    for (let x = 0; x < S; x++) {
-      const i = y * S + x;
-      let edge = 99;
-      for (const [px, py, pw, ph] of panels) {
-        if (x >= px! && x < px! + pw! && y >= py! && y < py! + ph!) edge = Math.min(x - px!, y - py!, px! + pw! - 1 - x, py! + ph! - 1 - y);
-      }
-      const n = fbm(x / 18, y / 18, 41, 4);
-      const scratch = valueNoise(x / 1.2, y / 30, 77) > 0.93 ? 1 : 0;
-      let h = edge < 1.5 ? 0 : Math.min(1, 0.6 + edge / 10);
-      // Rivets along panel borders.
-      if (edge > 3 && edge < 6 && (x + y) % 14 < 2) h = 1;
-      const v = 150 + n * 60 - (edge < 1.5 ? 90 : 0) + scratch * 40;
-      img.data[i * 4] = v;
-      img.data[i * 4 + 1] = v;
-      img.data[i * 4 + 2] = v;
-      img.data[i * 4 + 3] = 255;
-      height[i] = h + n * 0.08;
-      rough[i] = 0.35 + n * 0.35 - scratch * 0.2 + (edge < 1.5 ? 0.3 : 0);
-    }
+  for (const [x, y, w, h, color] of panels) {
+    g.fillStyle = color;
+    g.fillRect(x + 2, y + 2, w - 4, h - 4);
   }
-  g.putImageData(img, 0, 0);
-  const map = new THREE.CanvasTexture(c);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  hullCache = { map, normalMap: normalFromHeight(height, S, S, 2.2, true), roughnessMap: greyTexture(rough, S, S, true) };
+  hullCache = new THREE.CanvasTexture(c);
+  hullCache.colorSpace = THREE.SRGBColorSpace;
+  hullCache.wrapS = hullCache.wrapT = THREE.RepeatWrapping;
   return hullCache;
 }
 
